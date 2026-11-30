@@ -4,6 +4,7 @@ from . import game_views, views
 
 
 urlpatterns = [
+    path("<int:competition_id>/game/defense/<int:service_id>/", game_views.game_apply_defense, name="game_apply_defense"),
     path("<int:competition_id>/game/", game_views.game_detail, name="game_detail"),
     path("<int:competition_id>/scores/", game_views.game_scoreboard, name="game_scoreboard"),
     path("<int:competition_id>/game/open/", game_views.game_open_round, name="game_open_round"),

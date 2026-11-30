@@ -25,7 +25,7 @@ def validate_container_ports(container):
 
 
 def deploy_team_service(team_service):
-    if team_service.service.runtime == "training_http":
+    if team_service.service.runtime in team_service.service.HTTP_RUNTIMES:
         from .training_infrastructure import deploy_training_service
         return deploy_training_service(team_service)
     client = get_docker_client()

@@ -260,9 +260,14 @@ class PlayerParticipation(models.Model):
 
 
 class Service(models.Model):
+    HTTP_RUNTIMES = ("training_http", "catalog_http")
     name = models.CharField(max_length=100)
     description = models.TextField()
-    runtime = models.CharField(max_length=20, default="legacy", choices=[("legacy", "Существующий тестовый сервис"), ("training_http", "Учебные заметки (HTTP checker)")])
+    runtime = models.CharField(max_length=20, default="legacy", choices=[
+        ("legacy", "Существующий тестовый сервис"),
+        ("training_http", "Учебные заметки (HTTP checker)"),
+        ("catalog_http", "Учебный каталог (HTTP checker)"),
+    ])
 
     def __str__(self):
         return self.name
@@ -441,6 +446,28 @@ class CheckerEndpoint(models.Model):
 
     class Meta:
         constraints = [models.CheckConstraint(condition=Q(port__isnull=True) | Q(port__gte=1024, port__lte=65535), name="checker_loopback_port")]
+
+
+class DefenseAction(models.Model):
+    endpoint = models.ForeignKey(CheckerEndpoint, on_delete=models.PROTECT, related_name="defense_actions")
+    instance_id = models.UUIDField(editable=False)
+    captain = models.ForeignKey(PlayerParticipation, on_delete=models.PROTECT)
+    requested_at = models.DateTimeField(auto_now_add=True)
+    finished_at = models.DateTimeField(null=True)
+    state = models.CharField(max_length=12, default="pending", choices=[
+        ("pending", "Выполняется"), ("confirmed", "Подтверждено"), ("unconfirmed", "Нет подтверждения"),
+    ])
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["endpoint", "instance_id"],
+                                    condition=Q(state__in=["pending", "confirmed"]),
+                                    name="one_current_defense_per_instance"),
+            models.CheckConstraint(condition=(
+                Q(state="pending", finished_at__isnull=True)
+                | Q(state__in=["confirmed", "unconfirmed"], finished_at__isnull=False)
+            ), name="defense_state_and_finish"),
+        ]
 
 
 class FlagMaterial(models.Model):

@@ -9,6 +9,7 @@ import socket
 from dataclasses import dataclass
 
 from .checker_protocol import CheckerStatus
+from training_service.defense_protocol import proof
 
 HTTP_BUDGET = 8  # Hard parent-enforced wall-clock limit, including headers/body.
 
@@ -92,6 +93,17 @@ class HTTPChecker:
         data = self._post("/checker/health", {})
         return CheckerStatus.OK if data.get("healthy") is True else CheckerStatus.MUMBLE
 
+    def apply_defense(self, runtime):
+        nonce = secrets.token_hex(32)
+        data = self._post("/defense/apply", {
+            "nonce": nonce, "proof": proof(self.token, "apply", self.instance_id, runtime, nonce),
+        }, authenticated=False)
+        expected = proof(self.token, "confirmed", self.instance_id, runtime, nonce)
+        signature = data.get("proof")
+        if not isinstance(signature, str) or not hmac.compare_digest(signature, expected):
+            raise ProtocolFailure("ERROR", "identity")
+        return CheckerStatus.OK
+
 
 def perform_http(payload):
     """Private worker entry point; payload must come from a claimed DB job."""
@@ -104,6 +116,8 @@ def perform_http(payload):
             status = checker.get_flag(payload["team_service"], payload["flag"], payload["digest"])
         elif op == "check_service":
             status = checker.check_service(payload["team_service"])
+        elif op == "apply_defense":
+            status = checker.apply_defense(payload["runtime"])
         else:
             return HTTPResult("ERROR", "operation")
         return HTTPResult(status.value)

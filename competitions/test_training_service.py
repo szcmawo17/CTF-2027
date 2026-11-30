@@ -80,16 +80,16 @@ class TrainingProvisionTests(HTTPFixtures, TransactionTestCase):
                                "NetworkSettings": {"Ports": {"5000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "55004"}]}}}
             return container
 
-        client.containers.run.side_effect = run
+        client.containers.create.side_effect = run
         with patch("competitions.infrastructure.get_docker_client", return_value=client):
             deploy_training_service(service)
-        options = client.containers.run.call_args.kwargs
+        options = client.containers.create.call_args.kwargs
         self.assertEqual(options["user"], "10001:10001")
         self.assertEqual(options["cap_drop"], ["ALL"])
         self.assertTrue(options["read_only"])
-        self.assertNotIn("volumes", options)
-        self.assertEqual(set(options["environment"]), {"CHECKER_TOKEN", "CHECKER_INSTANCE"})
         endpoint = CheckerEndpoint.objects.get(team_service=service)
+        self.assertEqual(options["volumes"], {f"ctf-training-{endpoint.instance_id.hex}": {"bind": "/data", "mode": "rw"}})
+        self.assertEqual(set(options["environment"]), {"CHECKER_TOKEN", "CHECKER_INSTANCE"})
         self.assertNotIn(options["environment"]["CHECKER_TOKEN"], endpoint.token_ciphertext)
         self.assertEqual((endpoint.container_id, endpoint.port), ("training-container", 55004))
 
@@ -101,4 +101,4 @@ class TrainingProvisionTests(HTTPFixtures, TransactionTestCase):
         with patch("competitions.infrastructure.get_docker_client", return_value=client):
             with self.assertRaises(docker.errors.NotFound):
                 deploy_training_service(service)
-        client.containers.run.assert_not_called()
+        client.containers.create.assert_not_called()

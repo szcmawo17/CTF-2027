@@ -31,7 +31,7 @@ def queue_install(flag, value):
     """Called by open_round while holding the mutation transaction."""
     service = flag.team_service
     endpoint = CheckerEndpoint.objects.filter(team_service=service).first()
-    if (service.service.runtime != "training_http" or endpoint is None or not endpoint.container_id
+    if (service.service.runtime not in service.service.HTTP_RUNTIMES or endpoint is None or not endpoint.container_id
             or endpoint.container_id != service.container_id or endpoint.port != service.host_port):
         raise ValidationError("Для HTTP-раунда нужны подготовленные экземпляры учебного сервиса.")
     FlagMaterial.objects.create(flag=flag, ciphertext=seal(value, f"flag:{flag.pk}"), expires_at=flag.round.expires_at)

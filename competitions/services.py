@@ -187,14 +187,14 @@ def _mark_launch_uncertain(competition, attempt_id):
     current.save(update_fields=["launch_state"])
 
 
-def start_competition(competition, actor=None):
+def start_competition(competition, actor=None, *, deploy=None):
     """Commit attempt + frozen roster before Docker; never claim DB/Docker atomicity."""
     require_organizer(actor)
     current, attempt, ready = _prepare_start(competition, actor)
     if not ready:
         raise ValidationError(attempt.message)
     try:
-        deploy_competition_services(current)
+        (deploy or deploy_competition_services)(current)
         current = _record_launch_result(current, attempt.pk)
     except Exception:
         # No raw exception text/traceback: SDK errors may contain credentials.

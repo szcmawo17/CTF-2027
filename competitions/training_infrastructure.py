@@ -9,7 +9,23 @@ from .checker_secrets import seal, unseal
 from .models import CheckerEndpoint, TeamService
 from .mutation import serialized_mutation
 
-IMAGE = "ctf-training-notes:local"
+IMAGE = "ctf-training-notes:defense-v1"
+CATALOG_IMAGE = "ctf-training-catalog:local"
+
+
+def container_options(service, endpoint, token, *, volume=None):
+    environment = {"CHECKER_TOKEN": token, "CHECKER_INSTANCE": str(endpoint.instance_id)}
+    if service.service.runtime == "catalog_http":
+        environment["TRAINING_RUNTIME"] = "catalog_http"
+    return dict(
+        ports={"5000/tcp": ("127.0.0.1", None)}, environment=environment,
+        labels={"ctf.team_service_id": str(service.pk), "ctf.checker_instance": str(endpoint.instance_id),
+                "ctf.runtime": service.service.runtime},
+        user="10001:10001", read_only=True, cap_drop=["ALL"],
+        security_opt=["no-new-privileges:true"], mem_limit="128m", nano_cpus=500_000_000, pids_limit=64,
+        tmpfs={"/tmp": "rw,noexec,nosuid,size=8m"},
+        volumes={volume or f"ctf-training-{endpoint.instance_id.hex}": {"bind": "/data", "mode": "rw"}},
+    )
 
 
 @sensitive_variables()
@@ -72,14 +88,11 @@ def deploy_training_service(service):
         else:
             if endpoint.container_id:
                 raise ValidationError("Нужно сверить сохранённый учебный контейнер.")
-            container = client.containers.run(
-                IMAGE, detach=True, ports={"5000/tcp": ("127.0.0.1", None)},
-                environment={"CHECKER_TOKEN": token, "CHECKER_INSTANCE": str(endpoint.instance_id)},
-                labels={"ctf.team_service_id": str(service.pk), "ctf.checker_instance": str(endpoint.instance_id)},
-                user="10001:10001", read_only=True, cap_drop=["ALL"],
-                security_opt=["no-new-privileges:true"], mem_limit="128m", nano_cpus=500_000_000, pids_limit=64,
-                tmpfs={"/tmp": "rw,noexec,nosuid,size=8m", "/data": "rw,noexec,nosuid,size=16m,uid=10001,gid=10001,mode=0700"},
-            )
+            image = CATALOG_IMAGE if service.service.runtime == "catalog_http" else IMAGE
+            # Require a local operator build. Using the image ID avoids pulling a missing tag.
+            image_id = client.images.get(image).id
+            container = client.containers.create(image_id, **container_options(service, endpoint, token))
+            container.start()
             port = _validated_port(container, endpoint)
         # Preserve ID in memory too, for the existing launch compensation path.
         service.container_id, service.host_port, service.status = container.id, port, "running"

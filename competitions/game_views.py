@@ -1,14 +1,15 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Max
+from django.db.models import Exists, Max, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_POST
 
 from .game_services import finish_round, open_round, player_for, scoreboard, submit_flag
-from .models import CheckerRun, Competition, Round
+from .defense_services import apply_defense
+from .models import CheckerRun, Competition, DefenseAction, Round, Service
 
 
 def is_organizer(user):
@@ -32,12 +33,37 @@ def game_detail(request, competition_id):
         own_results = CheckerRun.objects.filter(
             flag__round=game_round, flag__team_service__participation=player.participation,
         ).values("flag__team_service__service__name", "put_status", "get_status", "service_status")
+    defendable = ()
+    history = ()
+    if player:
+        history = DefenseAction.objects.filter(endpoint__team_service__participation=player.participation
+            ).select_related("endpoint__team_service__service", "captain__user").order_by("-pk")[:20]
+        if player.role == "captain" and competition.status == "running":
+            confirmed = DefenseAction.objects.filter(endpoint__team_service=OuterRef("pk"),
+                instance_id=OuterRef("checker_endpoint__instance_id"), state="confirmed")
+            defendable = player.participation.services.filter(
+                service__runtime__in=Service.HTTP_RUNTIMES, status="running", checker_endpoint__port__isnull=False,
+            ).filter(~Exists(confirmed)).select_related("service")
     return render(request, "competitions/game.html", {
         "competition": competition, "game_round": game_round, "organizer": organizer,
         "player": player, "own_results": own_results,
+        "defendable": defendable, "defense_history": history,
         "next_number": (competition.rounds.aggregate(n=Max("number"))["n"] or 0) + 1,
         "captures": player.captures.order_by("-created_at")[:20] if player else [],
     })
+
+
+@login_required
+@require_POST
+def game_apply_defense(request, competition_id, service_id):
+    competition = get_object_or_404(Competition, pk=competition_id)
+    try:
+        apply_defense(competition.pk, service_id, request.user)
+    except ValidationError as error:
+        messages.error(request, " ".join(error.messages))
+    else:
+        messages.success(request, "Экземпляр подтвердил применение защиты.")
+    return redirect("game_detail", competition_id=competition.pk)
 
 
 @login_required

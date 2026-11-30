@@ -24,6 +24,13 @@
 {% for result in own_results %}<tr><td>{{ result.flag__team_service__service__name }}</td><td>{{ result.put_status|default:"Ожидает worker" }}</td><td>{{ result.get_status|default:"Ожидает завершения" }}</td><td>{{ result.service_status|default:"Ожидает завершения" }}</td></tr>
 {% empty %}<tr><td colspan="4">Проверок пока нет.</td></tr>{% endfor %}
 </tbody></table>
+{% for item in defendable %}
+<form method="post" action="{% url 'game_apply_defense' competition.id item.id %}">{% csrf_token %}
+<button>Применить защиту — {{ item.service.name }}</button></form>
+{% endfor %}
+{% if defense_history %}<h3>Журнал защиты</h3><ul>
+{% for action in defense_history %}<li>{{ action.requested_at }} · {{ action.captain.user.username }} · {{ action.endpoint.team_service.service.name }} · {{ action.get_state_display }}</li>{% endfor %}
+</ul>{% endif %}
 <p>OK — успешно; DOWN — недоступен; MUMBLE — неправильный ответ или потеря флага; ERROR — ошибка checker/платформы.</p>
 {% if competition.status == "running" and game_round.state == "open" %}
 <h2>Отправить флаг соперника</h2>
