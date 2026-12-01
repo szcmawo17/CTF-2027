@@ -1,25 +1,20 @@
 {% extends "base.html" %}
-
 {% block title %}Соревнования — CTF Platform{% endblock %}
-
 {% block content %}
-<h1>Соревнования</h1>
-
+<header class="hero">
+    <div><p class="kicker">Attack / Defense CTF</p><h1>Соревнования</h1><p class="intro">Выберите соревнование, чтобы посмотреть состав команд, ход игры и результаты.</p></div>
+    <div class="field" aria-hidden="true"><i class="plane lower"></i><i class="plane"></i><i class="standard"></i></div>
+</header>
+<div class="section-title"><h2>Все соревнования</h2><span class="count">{{ competitions|length }}</span></div>
+<div class="cards">
 {% for competition in competitions %}
-
-    <h2><a href="{% url 'competition_detail' competition.id %}">{{ competition.name }}</a></h2>
-    <p>{{ competition.get_status_display }}</p>
-
-    <p>{{ competition.description }}</p>
-
-    <h3>Команды:</h3>
-
-    <ul>
-        {% for participation in competition.participations.all %}
-            <li>{{ participation.team.name }}</li>
-        {% endfor %}
-    </ul>
-{% empty %}
-    <p>Пока нет доступных соревнований.</p>
-{% endfor %}
-{% endblock %}
+<article class="panel event">
+    <span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
+    <h3><a href="{% url 'competition_detail' competition.id %}">{{ competition.name }}</a></h3>
+    {% if competition.description %}<p>{{ competition.description }}</p>{% endif %}
+    <div class="teams"><span class="label">Команды · {{ competition.participations.all|length }}</span>
+    <ul class="chips">{% for participation in competition.participations.all %}<li>{{ participation.team.name }}</li>{% empty %}<li>Команд пока нет</li>{% endfor %}</ul></div>
+    <a class="arrow" href="{% url 'competition_detail' competition.id %}" aria-label="Подробнее о соревновании {{ competition.name }}">Подробнее <span aria-hidden="true">→</span></a>
+</article>
+{% empty %}<div class="empty wide"><i class="flag-icon" aria-hidden="true"></i><h3>Пока нет доступных соревнований.</h3><p>Здесь появятся соревнования, когда организатор откроет их для просмотра.</p></div>{% endfor %}
+</div>{% endblock %}

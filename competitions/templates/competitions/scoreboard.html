@@ -1,11 +1,13 @@
 {% extends "base.html" %}
+{% block title %}Таблица очков — {{ competition.name }}{% endblock %}
 {% block content %}
-<h1>{{ competition.name }}: таблица очков</h1>
-<p>Атака: +10 за флаг соперника, один раз на команду. Защита: +10 за сохранённый и никем не сданный флаг. Доступность: +1 за успешную проверку сервиса.</p>
-<p>Очки защиты и доступности начисляются при завершении раунда. До этого итог предварительный.</p>
-<table><thead><tr><th>Команда</th><th>Атака</th><th>Защита</th><th>Доступность</th><th>Итого</th></tr></thead><tbody>
-{% for row in rows %}<tr><td>{{ row.team.name }}</td><td>{{ row.attack }}</td><td>{{ row.defense }}</td><td>{{ row.availability }}</td><td>{{ row.total }}</td></tr>{% empty %}<tr><td colspan="5">Команд пока нет.</td></tr>{% endfor %}
-</tbody></table>
-<h2>Последние раунды</h2><ul>{% for round in rounds %}<li>{{ round.number }}: {{ round.get_state_display }}, {{ round.checker_backend }} ({{ round.started_at }} — {{ round.expires_at }})</li>{% empty %}<li>Раундов нет.</li>{% endfor %}</ul>
-<p><a href="{% url 'competition_detail' competition.id %}">Соревнование</a>{% if user.is_authenticated %} · <a href="{% url 'game_detail' competition.id %}">Игровой цикл</a>{% endif %}</p>
-{% endblock %}
+<a class="back" href="{% url 'competition_detail' competition.id %}">← {{ competition.name }}</a>
+<header class="page-head"><p class="kicker">{{ competition.name }}</p><h1>Таблица очков</h1>
+<p class="intro">Очки защиты и доступности начисляются при завершении раунда.</p>
+{% if user.is_authenticated %}<a class="arrow" href="{% url 'game_detail' competition.id %}">Игровой цикл →</a>{% endif %}</header>
+<section class="panel"><div class="section-title"><h2>Рейтинг команд</h2><span class="badge {{ competition.status }}">{% if competition.status == "finished" %}Итоговый{% else %}Предварительный{% endif %}</span></div>
+<div class="scroll" role="region" aria-label="Рейтинг команд" tabindex="0"><table class="scores"><thead><tr><th scope="col">Команда</th><th scope="col">Attack</th><th scope="col">Defense</th><th scope="col">Availability</th><th scope="col">Total</th></tr></thead><tbody>
+{% for row in rows %}<tr {% if row.total == rows.0.total %}class="leader"{% endif %}><th scope="row">{{ row.team.name }}</th><td>{{ row.attack }}</td><td>{{ row.defense }}</td><td>{{ row.availability }}</td><td class="total">{{ row.total }}</td></tr>
+{% empty %}<tr><td colspan="5" class="empty">Команд пока нет.</td></tr>{% endfor %}</tbody></table></div>
+<p class="hint">Атака +10 за флаг соперника один раз на команду · Защита +10 за сохранённый и никем не сданный флаг · Доступность +1 за успешную проверку</p></section>
+<section class="panel"><h2>Последние раунды</h2><ul class="ledger">{% for round in rounds %}<li><strong>Раунд {{ round.number }}</strong> <span class="badge {{ round.state }}">{{ round.get_state_display }}</span> <code>{{ round.checker_backend }}</code><p>{{ round.started_at }} — {{ round.expires_at }}</p></li>{% empty %}<li class="empty">Раундов нет.</li>{% endfor %}</ul></section>{% endblock %}

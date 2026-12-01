@@ -1,50 +1,21 @@
 {% extends "base.html" %}
-
 {% block title %}{{ competition.name }} — CTF Platform{% endblock %}
-
 {% block content %}
-<h1>{{ competition.name }}</h1>
-<p>{{ competition.description }}</p>
-<p>Состояние: {{ competition.get_status_display }}</p>
-<p><a href="{% url 'game_scoreboard' competition.id %}">Таблица очков</a>{% if user.is_authenticated %} · <a href="{% url 'game_detail' competition.id %}">Игровой цикл (участники и организатор)</a>{% endif %}</p>
-
-{% if registration_error %}<p role="alert">{{ registration_error }}</p>{% endif %}
-{% if not registration_open %}<p>Регистрация закрыта.</p>{% endif %}
-{% if competition.launch_state == "deploying" %}<p>Выполняется запуск. Состав команд зафиксирован.</p>{% endif %}
-{% if competition.launch_state == "failed" %}<p>Запуск не завершён. Организатору необходимо устранить ошибку; регистрация остаётся закрытой.</p>{% endif %}
-{% if competition.launch_state == "review" %}<p>Запуск требует ручной проверки организатором. Регистрация и состав остаются закрытыми.</p>{% endif %}
-{% if not competition.roster_verified %}<p>Историческая точность состава старого соревнования не подтверждена; показаны данные на момент миграции.</p>{% endif %}
-<h2>Команды</h2>
-<ul>
-    {% for row in participation_rows %}
-        <li>
-            {{ row.participation.team.name }}
-            <ul>{% for player in row.participation.players.all %}<li>{{ player.user.username }} — {{ player.get_role_display }}</li>{% empty %}<li>Состав пока не заполнен.</li>{% endfor %}</ul>
-            {% if row.can_withdraw %}
-                <form method="post" action="{% url 'competition_withdraw_team' competition.id row.participation.team.id %}">
-                    {% csrf_token %}
-                    <button type="submit">Снять команду</button>
-                </form>
-            {% endif %}
-        </li>
-    {% empty %}
-        <li>Команд пока нет.</li>
-    {% endfor %}
-</ul>
-
-{% if registration_open %}
-    <h2>Регистрация команды</h2>
-    {% if user.is_authenticated %}
-        {% for team in available_teams %}
-            <form method="post" action="{% url 'competition_register_team' competition.id team.id %}">
-                {% csrf_token %}
-                <button type="submit">Зарегистрировать {{ team.name }}</button>
-            </form>
-        {% empty %}
-            <p>У вас нет команды под вашим капитанством, доступной для регистрации.</p>
-        {% endfor %}
-    {% else %}
-        <p><a href="{% url 'login' %}?next={{ request.path|urlencode }}">Войдите</a>, чтобы зарегистрировать команду.</p>
-    {% endif %}
-{% endif %}
-{% endblock %}
+<a class="back" href="{% url 'competition_list' %}">← Соревнования</a>
+<header class="page-head"><span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
+<h1>{{ competition.name }}</h1>{% if competition.description %}<p class="intro">{{ competition.description }}</p>{% endif %}
+<div class="actions"><a class="button" href="{% url 'game_scoreboard' competition.id %}">Таблица очков</a>{% if user.is_authenticated %}<a class="button quiet" href="{% url 'game_detail' competition.id %}">Игровой цикл (участники и организатор)</a>{% endif %}</div></header>
+<div class="split"><section class="panel"><div class="section-title"><h2>Команды</h2><span class="count">{{ participation_rows|length }}</span></div>
+<ul class="ledger">{% for row in participation_rows %}<li><h3>{{ row.participation.team.name }}</h3>
+<ul class="chips">{% for player in row.participation.players.all %}<li>{{ player.user.username }} · {{ player.get_role_display }}</li>{% empty %}<li>Состав пока не заполнен.</li>{% endfor %}</ul>
+{% if row.can_withdraw %}<form method="post" action="{% url 'competition_withdraw_team' competition.id row.participation.team.id %}">{% csrf_token %}<button class="quiet">Снять команду</button></form>{% endif %}</li>
+{% empty %}<li class="empty">Команд пока нет.</li>{% endfor %}</ul></section>
+<section class="panel"><h2>Регистрация команды</h2>
+{% if registration_error %}<p class="error" role="alert">{{ registration_error }}</p>{% endif %}
+{% if registration_open %}<span class="badge registration">Регистрация открыта</span>
+{% if user.is_authenticated %}{% for team in available_teams %}<form method="post" action="{% url 'competition_register_team' competition.id team.id %}">{% csrf_token %}<button>Зарегистрировать {{ team.name }}</button></form>{% empty %}<p>У вас нет команды под вашим капитанством, доступной для регистрации.</p>{% endfor %}
+{% else %}<p><a href="{% url 'login' %}?next={{ request.path|urlencode }}">Войдите</a>, чтобы зарегистрировать команду.</p>{% endif %}
+{% else %}<p>Регистрация закрыта.</p>{% endif %}
+{% if competition.launch_state == "deploying" %}<p>Выполняется запуск. Состав команд зафиксирован.</p>{% elif competition.launch_state == "failed" %}<p>Запуск не завершён. Организатору необходимо устранить ошибку.</p>{% elif competition.launch_state == "review" %}<p>Запуск требует ручной проверки организатором. Регистрация и состав остаются закрытыми.</p>{% endif %}
+{% if not competition.roster_verified %}<p>Историческая точность состава старого соревнования не подтверждена. Показаны данные на момент миграции.</p>{% endif %}
+</section></div>{% endblock %}

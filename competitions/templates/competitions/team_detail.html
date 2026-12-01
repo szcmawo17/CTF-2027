@@ -3,12 +3,12 @@
 {% block title %}{{ team.name }} — CTF Platform{% endblock %}
 
 {% block content %}
-<h1>{{ team.name }}</h1>
+<header class="page-head"><h1>{{ team.name }}</h1>
 <p>Ваша роль: {{ membership.get_role_display }}</p>
 
 {% if roster_locked %}<p>Состав и капитан зафиксированы до завершения соревнования.</p>{% endif %}
-<h2>Участники</h2>
-<ul>
+</header><section class="panel"><h2>Участники</h2>
+<ul class="ledger">
     {% for member in memberships %}
         <li>
             {{ member.user.username }} — {{ member.get_role_display }}
@@ -26,7 +26,9 @@
     {% endfor %}
 </ul>
 
+</section>
 {% if is_captain %}
+<section class="panel">
     <h2>Пригласить пользователя</h2>
     <form method="post" action="{% url 'team_invite' team.id %}">
         {% csrf_token %}
@@ -35,7 +37,7 @@
     </form>
 
     <h2>Ожидающие приглашения</h2>
-    <ul>
+    <ul class="ledger">
         {% for invitation in pending_invitations %}
             <li>
                 {{ invitation.invitee.username }}
@@ -48,6 +50,7 @@
             <li>Ожидающих приглашений нет.</li>
         {% endfor %}
     </ul>
+</section>
 {% elif not roster_locked %}
     <form method="post" action="{% url 'team_leave' team.id %}">
         {% csrf_token %}

@@ -3,6 +3,7 @@
 {% block title %}Регистрация — CTF Platform{% endblock %}
 
 {% block content %}
+<section class="panel form-page">
 <h1>Регистрация участника</h1>
 
 <form method="post">
@@ -12,4 +13,5 @@
 </form>
 
 <p><a href="{% url 'login' %}">Уже есть аккаунт? Войти</a></p>
+</section>
 {% endblock %}

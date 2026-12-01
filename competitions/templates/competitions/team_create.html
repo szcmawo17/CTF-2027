@@ -3,10 +3,12 @@
 {% block title %}Создать команду — CTF Platform{% endblock %}
 
 {% block content %}
+<section class="panel form-page">
 <h1>Создать команду</h1>
 <form method="post">
     {% csrf_token %}
     {{ form.as_p }}
     <button type="submit">Создать команду</button>
 </form>
+</section>
 {% endblock %}

@@ -3,10 +3,9 @@
 {% block title %}Личный кабинет — CTF Platform{% endblock %}
 
 {% block content %}
-<h1>Личный кабинет</h1>
-<p>Имя пользователя: {{ user.username }}</p>
-
-<h2>Контактные данные</h2>
+<header class="page-head"><h1>Личный кабинет</h1>
+<p>Имя пользователя: {{ user.username }}</p></header>
+<div class="split"><section class="panel"><h2>Контактные данные</h2>
 <form method="post">
     {% csrf_token %}
     {{ form.as_p }}
@@ -15,9 +14,9 @@
 <p>Контактный email пока не подтверждается и не используется для входа.</p>
 <p><a href="{% url 'password_change' %}">Изменить пароль</a></p>
 
-<h2 id="teams">Мои команды</h2>
+</section><section class="panel"><h2 id="teams">Мои команды</h2>
 <p><a href="{% url 'team_create' %}">Создать команду</a></p>
-<ul>
+<ul class="ledger">
     {% for membership in team_memberships %}
         <li>
             <a href="{% url 'team_detail' membership.team.id %}">{{ membership.team.name }}</a>
@@ -28,8 +27,8 @@
     {% endfor %}
 </ul>
 
-<h2>Приглашения</h2>
-<ul>
+</section></div><section class="panel"><h2>Приглашения</h2>
+<ul class="ledger">
     {% for invitation in pending_invitations %}
         <li>
             {{ invitation.team.name }}
@@ -45,5 +44,5 @@
     {% empty %}
         <li>Новых приглашений нет.</li>
     {% endfor %}
-</ul>
+</ul></section>
 {% endblock %}
