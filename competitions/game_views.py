@@ -10,10 +10,16 @@ from django.views.decorators.http import require_GET, require_POST
 from .game_services import finish_round, open_round, player_for, scoreboard, submit_flag
 from .defense_services import apply_defense
 from .models import CheckerRun, Competition, DefenseAction, Round, Service
+from .organizer import competition_overview
+from .services import is_organizer, require_organizer
 
 
-def is_organizer(user):
-    return user.is_active and user.is_staff and user.has_perm("competitions.change_competition")
+@login_required
+@require_GET
+def organizer_overview(request, competition_id):
+    require_organizer(request.user)
+    competition = get_object_or_404(Competition, pk=competition_id)
+    return render(request, "competitions/organizer.html", competition_overview(competition))
 
 
 @login_required

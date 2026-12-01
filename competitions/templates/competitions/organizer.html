@@ -1,0 +1,79 @@
+{% extends "base.html" %}
+{% block title %}Обзор организатора — {{ competition.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'competition_detail' competition.pk %}">← Карточка и состав команд</a>
+<header class="page-head">
+  <p class="kicker">Обзор организатора</p>
+  <span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
+  <h1>{{ competition.name }}</h1>
+  <dl class="overview-counts">
+    <div><dt>Команд</dt><dd>{{ team_count }}</dd></div>
+    <div><dt>Сервисов</dt><dd>{{ service_count }}</dd></div>
+    <div><dt>Экземпляров</dt><dd>{{ service_rows|length }}</dd></div>
+  </dl>
+  <div class="actions">
+    <a class="button" href="{% url 'game_detail' competition.pk %}">Управление раундом</a>
+    <a class="button quiet" href="{% url 'game_scoreboard' competition.pk %}">Таблица очков</a>
+  </div>
+</header>
+
+<section class="panel">
+  <div class="section-title">
+    <h2>{% if game_round %}Раунд {{ game_round.number }}{% else %}Раунды{% endif %}</h2>
+    {% if game_round %}<span class="badge {{ game_round.state }}">{{ game_round.get_state_display }}</span><code>{{ game_round.checker_backend|upper }}</code>{% endif %}
+  </div>
+  {% if game_round %}
+    <p>Открыт {{ game_round.started_at|date:"d.m.Y H:i:s T" }} ·
+      {% if game_round.finished_at %}завершён {{ game_round.finished_at|date:"H:i:s T" }}{% else %}приём до {{ game_round.expires_at|date:"H:i:s T" }}{% endif %}
+    </p>
+    <h3>Задания HTTP-проверки</h3>
+    <dl class="overview-counts">
+      <div><dt>Обработано</dt><dd>{{ queue.done }}</dd></div>
+      <div><dt>Ожидают</dt><dd>{{ queue.pending }}</dd></div>
+      <div><dt>В работе</dt><dd>{{ queue.running }}</dd></div>
+      <div><dt>Истекли</dt><dd>{{ queue.expired }}</dd></div>
+    </dl>
+    <a href="{% url 'organizer_overview' competition.pk %}">Обновить состояние</a>
+  {% else %}<p>Раунды ещё не открывались.</p>{% endif %}
+</section>
+
+<section class="panel">
+  <h2>Сервисы команд</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Сервисы и результаты раунда">
+    <table><thead><tr><th>Команда</th><th>Сервис</th><th>Состояние в БД</th><th>Установка</th><th>Сохранность</th><th>Доступность</th></tr></thead>
+      <tbody>{% for service, check in service_rows %}
+        <tr><th scope="row">{{ service.participation__team__name }}</th><td>{{ service.service__name }}</td><td>{{ service.status }}</td>
+          <td>{{ check.put_status|default:"—" }}</td><td>{{ check.get_status|default:"—" }}</td><td>{{ check.service_status|default:"—" }}</td></tr>
+      {% empty %}<tr><td class="empty" colspan="6">Экземпляры ещё не созданы.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+  <p class="hint">Прочерк означает, что для экземпляра ещё нет результата этой проверки в показанном раунде.</p>
+</section>
+
+<section class="panel">
+  <h2>Журнал HTTP-проверок раунда</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Последние 30 заданий">
+    <table><thead><tr><th>Создано</th><th>Завершено</th><th>Команда</th><th>Сервис</th><th>Проверка</th><th>Задание</th><th>Результат</th></tr></thead>
+      <tbody>{% for job in jobs %}
+        <tr><td>{{ job.created_at|date:"H:i:s" }}</td><td>{{ job.finished_at|date:"H:i:s"|default:"—" }}</td>
+          <th scope="row">{{ job.flag__team_service__participation__team__name }}</th><td>{{ job.flag__team_service__service__name }}</td>
+          <td>{% if job.operation == "put_flag" %}Установка{% elif job.operation == "get_flag" %}Сохранность{% else %}Доступность{% endif %}</td>
+          <td>{% if job.state == "done" %}Обработано{% elif job.state == "running" %}В работе{% elif job.state == "expired" %}Истекло{% else %}Ожидает{% endif %}</td>
+          <td>{% if job.result %}<span class="badge {{ job.result }}">{{ job.result }}</span>{% else %}—{% endif %}</td></tr>
+      {% empty %}<tr><td class="empty" colspan="7">HTTP-заданий пока нет.</td></tr>{% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+<section class="panel">
+  <h2>Последние события соревнования</h2>
+  <ul class="ledger">{% for when, event in events %}<li>{{ event }}<p><time datetime="{{ when|date:'c' }}">{{ when|date:"d.m.Y H:i:s T" }}</time></p></li>
+    {% empty %}<li class="empty">Событий пока нет.</li>{% endfor %}</ul>
+</section>
+<section class="panel">
+  <h2>Django Admin</h2>
+  <div class="actions">
+    <a href="{% url 'admin:competitions_competition_change' competition.pk %}">Настройки соревнования</a>
+    <a href="{% url 'admin:competitions_launch_diagnostics' competition.pk %}">История запуска и диагностика</a>
+  </div>
+</section>
+{% endblock %}

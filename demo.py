@@ -10,11 +10,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("verify", "http", "docker", "browser"))
     parser.add_argument("--docker", action="store_true", help="Prepare the browser demo using local Docker")
+    parser.add_argument("--live", action="store_true", help="Keep a local HTTP round open for the browser demo")
     parser.add_argument("--no-open", action="store_true", help="Print the browser URL without opening a tab")
     args = parser.parse_args()
     mode = args.mode
-    if mode != "browser" and (args.docker or args.no_open):
-        parser.error("--docker and --no-open apply only to browser mode")
+    if mode != "browser" and (args.docker or args.no_open or args.live):
+        parser.error("--docker, --live and --no-open apply only to browser mode")
+    if args.live and args.docker:
+        parser.error("--live uses local HTTP instances and cannot be combined with --docker")
     import django
     from django.core.management import call_command
     from django.db import connections
@@ -24,6 +27,9 @@ def main():
                           DJANGO_SECRET_KEY=secrets.token_hex(48))
         django.setup()
         try:
+            directory = Path(temporary).resolve()
+            if connections["default"].settings_dict["NAME"] != directory / "demo.sqlite3":
+                raise RuntimeError("Demo commands require this run's temporary SQLite database")
             if mode == "verify":
                 os.environ["CTF_RUN_HTTP_INTEGRATION"] = "1"
                 call_command("check")
@@ -31,9 +37,15 @@ def main():
                 call_command("test", interactive=False)
                 return
             from competitions.demo_round import localhost_instances, play
-            directory = Path(temporary)
             call_command("init_checker_key", str(directory / "checker.key"))
             call_command("migrate", interactive=False, verbosity=0)
+            if args.live:
+                from competitions.demo_browser import show_live
+                from competitions.demo_round import start_live
+                with localhost_instances(directory) as launch:
+                    competition, organizer = start_live(launch)
+                    show_live(competition, organizer, open_browser=not args.no_open)
+                return
             if mode == "docker" or args.docker:
                 import docker
                 from competitions.demo_docker import docker_instances

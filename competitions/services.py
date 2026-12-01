@@ -86,8 +86,12 @@ def deploy_competition_services(competition):
         raise
 
 
+def is_organizer(actor):
+    return bool(actor and actor.is_active and actor.is_staff and actor.has_perm("competitions.change_competition"))
+
+
 def require_organizer(actor):
-    if actor is None or not actor.is_active or not actor.is_staff or not actor.has_perm("competitions.change_competition"):
+    if not is_organizer(actor):
         raise PermissionDenied("Требуется право организатора на изменение соревнований.")
 
 

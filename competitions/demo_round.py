@@ -35,6 +35,8 @@ def verify(condition, message):
 @contextmanager
 def localhost_instances(directory):
     class QuietHandler(WSGIRequestHandler):
+        timeout = 5
+
         def log(self, *args, **kwargs):
             pass
 
@@ -79,7 +81,7 @@ def verify_private_storage(instances):
         verify(checker.get_flag(service_id, probe_id, digest).value == "OK", "Instance storage mismatch")
 
 
-def play(launch, *, output=print):
+def prepare_competition(launch, description, *, output):
     database = connection.settings_dict["NAME"]
     test_database = str(database).startswith("file:memorydb_") or database == ":memory:"
     if not test_database and database != settings.DEMO_DIR / "demo.sqlite3":
@@ -88,19 +90,14 @@ def play(launch, *, output=print):
     users = get_user_model().objects
     organizer = users.create_user(username="instructor", is_staff=True)
     organizer.user_permissions.add(Permission.objects.get(content_type__app_label="competitions", codename="change_competition"))
-    submission_password = secrets.token_urlsafe(24)
-    alice = users.create_user(username="red-captain", password=submission_password)
+    alice = users.create_user(username="red-captain")
     bob = users.create_user(username="blue-captain")
-    competition = Competition.objects.create(name="Notes and Catalog", description=(
-        "Демонстрационный HTTP-раунд Red и Blue. Для проверки начисления очков "
-        "организатор передал Red один синтетический флаг Blue. "
-        "В журнале каждой команды видны только её действия защиты и сдачи."
-    ))
+    competition = Competition.objects.create(name="Notes and Catalog", description=description)
     for name, runtime in (("Notes", "training_http"), ("Catalog", "catalog_http")):
         competition.services.add(Service.objects.create(name=name, runtime=runtime))
     open_registration(competition, organizer)
-    red = register_team(competition, create_team("Red", alice), alice)
-    blue = register_team(competition, create_team("Blue", bob), bob)
+    register_team(competition, create_team("Red", alice), alice)
+    register_team(competition, create_team("Blue", bob), bob)
 
     def provision(current):
         create_team_services(current)
@@ -126,19 +123,50 @@ def play(launch, *, output=print):
     instances = TeamService.objects.filter(participation__competition=competition)
     verify(instances.count() == 4 and instances.values("host_port").distinct().count() == 4, "Expected four instances")
     output("Registration closed. Two captains on the frozen roster, four distinct localhost ports.")
-    for service in instances.filter(service__runtime="training_http"):
-        apply_defense(competition.pk, service.pk, alice if service.participation_id == red.pk else bob)
-    verify_private_storage(instances)
-    output("Independent storage verified with one shared test ID and four distinct values.")
-    game_round = open_round(competition, organizer, number=1, backend="http")
-    target = game_round.flags.get(team_service__participation=blue, team_service__service__runtime="catalog_http")
-    # Instructor's single, synthetic scoring fixture, held only until submission.
-    sample = unseal(target.material.ciphertext, f"flag:{target.pk}")
+    return competition, organizer
+
+
+def install_round_data(game_round):
     count = game_round.flags.count()
-    verify(count == instances.count(), "Expected one flag per instance")
+    verify(count == 4, "Expected one flag per demo instance")
     call_command("checker_worker", max_jobs=count)
     verify(game_round.flags.filter(state="installed").count() == count and not FlagMaterial.objects.exists(),
            "Unconfirmed installation")
+    return count
+
+
+def start_live(launch):
+    competition, organizer = prepare_competition(launch, (
+        "Живой HTTP-раунд команд Red и Blue. У каждой команды есть Notes и Catalog. "
+        "Капитаны управляют защитой своих сервисов, организатор следит за проверками и завершает раунд."
+    ), output=print)
+    game_round = open_round(competition, organizer, number=1, duration=15 * 60, backend="http")
+    install_round_data(game_round)
+    return competition, organizer
+
+
+def play(launch, *, output=print):
+    competition, organizer = prepare_competition(launch, (
+        "Демонстрационный HTTP-раунд Red и Blue. Для проверки начисления очков "
+        "организатор передал Red один синтетический флаг Blue. "
+        "В журнале каждой команды видны только её действия защиты и сдачи."
+    ), output=output)
+    red = competition.players.select_related("user").get(user__username="red-captain")
+    blue = competition.players.select_related("user").get(user__username="blue-captain")
+    alice, bob = red.user, blue.user
+    submission_password = secrets.token_urlsafe(24)
+    alice.set_password(submission_password)
+    alice.save(update_fields=["password"])
+    instances = TeamService.objects.filter(participation__competition=competition)
+    for service in instances.filter(service__runtime="training_http"):
+        apply_defense(competition.pk, service.pk, alice if service.participation_id == red.participation_id else bob)
+    verify_private_storage(instances)
+    output("Independent storage verified with one shared test ID and four distinct values.")
+    game_round = open_round(competition, organizer, number=1, backend="http")
+    target = game_round.flags.get(team_service__participation_id=blue.participation_id, team_service__service__runtime="catalog_http")
+    # Instructor's single, synthetic scoring fixture, held only until submission.
+    sample = unseal(target.material.ciphertext, f"flag:{target.pk}")
+    count = install_round_data(game_round)
     submit_instructor_sample(competition, alice, submission_password, sample)
     output("Instructor's sample accepted for Red. Duplicate submission rejected.")
     del sample

@@ -83,6 +83,9 @@ p { color: var(--muted); }
 .ledger > li { padding: .8rem 0; border-top: 1px solid var(--edge); }
 .ledger p { margin: .3rem 0; font-size: .9rem; }
 .actions { flex-wrap: wrap; }
+.overview-counts { display: flex; flex-wrap: wrap; gap: .75rem 2rem; margin: 1rem 0 1.5rem; }
+.overview-counts dt { font-size: .88rem; color: var(--muted); }
+.overview-counts dd { margin: 0; color: var(--text); font: 650 1.5rem var(--mono); }
 button,.button { display: inline-flex; align-items: center; justify-content: center; padding: .6rem 1rem; color: #0b2424; background: var(--accent); border: 1px solid transparent; border-radius: 7px; font: inherit; font-weight: 650; cursor: pointer; text-decoration: none; text-align: center; }
 button:hover,.button:hover { background: #a0f4e9; color: #0b2424; }
 .quiet,.button.quiet { background: #1e2b36; color: var(--text); border-color: #455766; }

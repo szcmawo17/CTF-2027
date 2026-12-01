@@ -8,6 +8,7 @@ from django.views.decorators.http import require_POST
 
 from .models import Competition, CompetitionParticipation, Team
 from .participation_services import register_team, withdraw_team
+from .services import is_organizer
 
 
 def competition_list(request):
@@ -52,6 +53,7 @@ def competition_detail(request, competition_id, error=None, response_status=200)
         "competitions/detail.html",
         {
             "competition": competition,
+            "organizer": is_organizer(request.user),
             "registration_error": error,
             "registration_open": registration_open,
             "available_teams": [

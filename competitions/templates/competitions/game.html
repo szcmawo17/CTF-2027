@@ -7,7 +7,8 @@
 {% if game_round %}<div class="actions"><span class="badge {{ game_round.state }}">{{ game_round.get_state_display }}</span><code>{{ game_round.checker_backend|upper }}</code></div>
 <p>Начало: {{ game_round.started_at }} · Приём флагов до: {{ game_round.expires_at }}</p>
 <p class="hint">{% if game_round.checker_backend == "http" %}Проверки учебного сервиса выполняет отдельный HTTP-worker.{% else %}Mock-checker проверяет тестовое хранилище.{% endif %}</p>
-{% else %}<p>Раунды ещё не открывались.</p>{% endif %}<a class="arrow" href="{% url 'game_scoreboard' competition.id %}">Таблица очков →</a></header>
+{% else %}<p>Раунды ещё не открывались.</p>{% endif %}<div class="actions"><a class="arrow" href="{% url 'game_scoreboard' competition.id %}">Таблица очков →</a>
+{% if organizer %}<a class="arrow" href="{% url 'organizer_overview' competition.id %}">Обзор организатора →</a>{% endif %}</div></header>
 {% if organizer and competition.status == "running" %}<section class="panel"><p class="kicker">Организатор</p><h2>Управление раундом</h2>
 {% if game_round.state == "open" %}<form method="post" action="{% url 'game_finish_round' competition.id game_round.id %}">{% csrf_token %}<button>Завершить раунд {{ game_round.number }}</button></form>
 {% elif game_round.state == "checking" %}<p>Идут итоговые проверки. Новый раунд будет доступен после их фиксации.</p>

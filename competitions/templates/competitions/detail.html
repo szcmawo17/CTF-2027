@@ -4,7 +4,8 @@
 <a class="back" href="{% url 'competition_list' %}">← Соревнования</a>
 <header class="page-head"><span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
 <h1>{{ competition.name }}</h1>{% if competition.description %}<p class="intro">{{ competition.description }}</p>{% endif %}
-<div class="actions"><a class="button" href="{% url 'game_scoreboard' competition.id %}">Таблица очков</a>{% if user.is_authenticated %}<a class="button quiet" href="{% url 'game_detail' competition.id %}">Игровой цикл (участники и организатор)</a>{% endif %}</div></header>
+<div class="actions"><a class="button" href="{% url 'game_scoreboard' competition.id %}">Таблица очков</a>{% if user.is_authenticated %}<a class="button quiet" href="{% url 'game_detail' competition.id %}">Игровой цикл (участники и организатор)</a>{% endif %}
+{% if organizer %}<a class="button quiet" href="{% url 'organizer_overview' competition.id %}">Обзор организатора</a>{% endif %}</div></header>
 <div class="split"><section class="panel"><div class="section-title"><h2>Команды</h2><span class="count">{{ participation_rows|length }}</span></div>
 <ul class="ledger">{% for row in participation_rows %}<li><h3>{{ row.participation.team.name }}</h3>
 <ul class="chips">{% for player in row.participation.players.all %}<li>{{ player.user.username }} · {{ player.get_role_display }}</li>{% empty %}<li>Состав пока не заполнен.</li>{% endfor %}</ul>
