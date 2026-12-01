@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.test import Client, TestCase
@@ -331,7 +332,7 @@ class TeamWorkflowTests(TestCase):
             403,
         )
         strict_client.get(reverse("team_detail", args=[self.team.pk]))
-        token = strict_client.cookies["csrftoken"].value
+        token = strict_client.cookies[settings.CSRF_COOKIE_NAME].value
         self.assertRedirects(
             strict_client.post(
                 url,

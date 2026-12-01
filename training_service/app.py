@@ -7,11 +7,16 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
+from itertools import islice
 from pathlib import Path
+from string import ascii_lowercase, ascii_uppercase
 
 from flask import Flask, jsonify, request
 
 from training_service.defense_protocol import proof
+
+# Match SQLite's built-in lower() for literal searches in either mode.
+ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
 def create_app(*, database, token, instance_id, runtime="training_http"):
@@ -115,8 +120,14 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
 
     def catalog_search(query):
         with closing(sqlite3.connect(path, timeout=2)) as db:
-            if protected(db):
-                db.execute("PRAGMA query_only=ON")
+            if not protected(db):
+                # The initial teaching mode searches only the public catalog in Python.
+                products = db.execute("SELECT name FROM products ORDER BY name")
+                term = query.translate(ASCII_LOWER)
+                matches = (name for name, in products if term in name.translate(ASCII_LOWER))
+                return list(islice(matches, 30))
+
+            db.execute("PRAGMA query_only=ON")
             rows = db.execute("SELECT name FROM products WHERE instr(lower(name), lower(?)) > 0 "
                               "ORDER BY name LIMIT 30", (query,)).fetchall()
         return [name for name, in rows]

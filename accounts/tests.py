@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.test import Client, TestCase
 from django.urls import reverse
@@ -165,7 +166,7 @@ class AccountTests(TestCase):
     def test_forms_work_with_csrf_checks_enabled(self):
         client = Client(enforce_csrf_checks=True)
         client.get(reverse("signup"))
-        token = client.cookies["csrftoken"].value
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
         response = client.post(
             reverse("signup"),
             {
@@ -178,7 +179,7 @@ class AccountTests(TestCase):
         self.assertRedirects(response, reverse("profile"))
 
         client.get(reverse("profile"))
-        token = client.cookies["csrftoken"].value
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
         response = client.post(
             reverse("profile"),
             {"first_name": "CSRF", "last_name": "User", "email": ""},
@@ -188,7 +189,7 @@ class AccountTests(TestCase):
         self.assertRedirects(response, reverse("profile"))
         self.assertContains(response, "Контактные данные сохранены.")
 
-        token = client.cookies["csrftoken"].value
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
         response = client.post(reverse("logout"), HTTP_X_CSRFTOKEN=token)
         self.assertRedirects(response, reverse("login"))
 

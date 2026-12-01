@@ -1,5 +1,6 @@
 from unittest.mock import patch
 
+from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.contrib.auth.models import Permission
 from django.test import Client, TestCase
@@ -204,7 +205,7 @@ class CompetitionRegistrationTests(TestCase):
         client.force_login(self.captain)
         self.assertEqual(client.post(url).status_code, 403)
         client.get(reverse("competition_detail", args=[self.competition.pk]))
-        token = client.cookies["csrftoken"].value
+        token = client.cookies[settings.CSRF_COOKIE_NAME].value
         self.assertRedirects(
             client.post(url, HTTP_X_CSRFTOKEN=token),
             reverse("competition_detail", args=[self.competition.pk]),

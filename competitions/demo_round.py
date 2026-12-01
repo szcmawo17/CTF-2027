@@ -18,7 +18,8 @@ from .checker_http import HTTPChecker, ProtocolFailure
 from .checker_secrets import unseal
 from .checkers import flag_digest
 from .defense_services import apply_defense
-from .game_services import finish_round, open_round, scoreboard, submit_flag
+from .game_services import finish_round, open_round, scoreboard
+from .demo_browser import submit_instructor_sample
 from .models import CheckerJob, Competition, DefenseAction, FlagMaterial, ScoreEvent, Service, TeamService
 from .participation_services import register_team
 from .services import create_team_services, finish_competition, open_registration, start_competition
@@ -87,9 +88,14 @@ def play(launch, *, output=print):
     users = get_user_model().objects
     organizer = users.create_user(username="instructor", is_staff=True)
     organizer.user_permissions.add(Permission.objects.get(content_type__app_label="competitions", codename="change_competition"))
-    alice = users.create_user(username="red-captain")
+    submission_password = secrets.token_urlsafe(24)
+    alice = users.create_user(username="red-captain", password=submission_password)
     bob = users.create_user(username="blue-captain")
-    competition = Competition.objects.create(name="Notes and Catalog")
+    competition = Competition.objects.create(name="Notes and Catalog", description=(
+        "Демонстрационный HTTP-раунд Red и Blue. Для проверки начисления очков "
+        "организатор передал Red один синтетический флаг Blue. "
+        "В журнале каждой команды видны только её действия защиты и сдачи."
+    ))
     for name, runtime in (("Notes", "training_http"), ("Catalog", "catalog_http")):
         competition.services.add(Service.objects.create(name=name, runtime=runtime))
     open_registration(competition, organizer)
@@ -133,8 +139,7 @@ def play(launch, *, output=print):
     call_command("checker_worker", max_jobs=count)
     verify(game_round.flags.filter(state="installed").count() == count and not FlagMaterial.objects.exists(),
            "Unconfirmed installation")
-    verify(submit_flag(competition, alice, sample).accepted, "Expected a capture")
-    verify(not submit_flag(competition, alice, sample).accepted, "Duplicate captured")
+    submit_instructor_sample(competition, alice, submission_password, sample)
     output("Instructor's sample accepted for Red. Duplicate submission rejected.")
     del sample
     apply_defense(competition.pk, target.team_service_id, bob)

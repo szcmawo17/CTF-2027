@@ -103,11 +103,14 @@ class DefenseTests(HTTPFixtures, TransactionTestCase):
 class LabDefenseTests(SimpleTestCase):
     def test_catalog_search_connection_becomes_read_only_and_keeps_literal_results(self):
         modes = []
+        queries = []
+        term = "Engineer's"
 
         class ObservedConnection(sqlite3.Connection):
             def execute(self, statement, parameters=()):
                 if statement.startswith("SELECT name FROM products"):
                     modes.append(super().execute("PRAGMA query_only").fetchone()[0])
+                    queries.append((statement, parameters))
                 return super().execute(statement, parameters)
 
         connect = sqlite3.connect
@@ -119,13 +122,46 @@ class LabDefenseTests(SimpleTestCase):
                 return connect(*args, factory=ObservedConnection, **kwargs)
             with patch("training_service.app.sqlite3.connect", side_effect=observe):
                 def search():
-                    return client.get("/catalog", query_string={"q": "Engineer's"}).json["products"]
+                    return client.get("/catalog", query_string={"q": term}).json["products"]
                 self.assertEqual(search(), ["Engineer's notebook"])
                 nonce = secrets.token_hex(32)
                 body = {"nonce": nonce, "proof": proof(token, "apply", instance, "catalog_http", nonce)}
                 self.assertEqual(client.post("/defense/apply", json=body).status_code, 200)
                 self.assertEqual(search(), ["Engineer's notebook"])
         self.assertEqual(modes, [0, 1])
+        initial, patched = queries
+        self.assertNotIn(term, initial[0])
+        self.assertEqual(initial[1], ())
+        self.assertNotIn(term, patched[0])
+        self.assertIn("?", patched[0])
+        self.assertEqual(patched[1], (term,))
+
+    def test_catalog_serves_only_public_products_before_and_after_defense(self):
+        with tempfile.TemporaryDirectory() as folder:
+            token, instance = secrets.token_hex(32), str(uuid.uuid4())
+            client = create_app(database=Path(folder) / "catalog", token=token, instance_id=instance,
+                                runtime="catalog_http").test_client()
+            record = {"id": 4, "value": "CTF{" + "4" * 64 + "}", "expires_at": time.time() + 60}
+            headers = {"Authorization": "Bearer " + token}
+            self.assertEqual(client.post("/checker/put", headers=headers, json=record).status_code, 200)
+
+            def check_search():
+                for term, expected in [
+                    ("", ["Atlas", "Engineer's notebook", "Pocket compass"]),
+                    ("NOTEBOOK", ["Engineer's notebook"]), ("'", ["Engineer's notebook"]),
+                    ("%", []), ("_", []), (record["value"], []),
+                ]:
+                    with self.subTest(term=term):
+                        response = client.get("/catalog", query_string={"q": term})
+                        self.assertEqual(response.status_code, 200)
+                        self.assertEqual(response.json, {"products": expected})
+
+            check_search()
+            nonce = secrets.token_hex(32)
+            body = {"nonce": nonce, "proof": proof(token, "apply", instance, "catalog_http", nonce)}
+            self.assertEqual(client.post("/defense/apply", json=body).status_code, 200)
+            check_search()
+            self.assertEqual(client.post("/checker/get", headers=headers, json={"id": 4}).json["value"], record["value"])
 
     def test_presets_survive_reopen_keep_private_flags_and_public_functions(self):
         with tempfile.TemporaryDirectory() as folder:
