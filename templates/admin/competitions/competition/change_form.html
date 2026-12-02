@@ -1,0 +1,13 @@
+{% extends "admin/change_form.html" %}
+
+{% block object-tools-items %}
+  {{ block.super }}
+  {% if has_change_permission %}
+    <li><a href="{% url 'organizer_overview' original.pk %}">Обзор организатора</a></li>
+    <li><a href="{% url 'game_detail' original.pk %}">Игровой экран</a></li>
+    <li><a href="{% url 'admin:competitions_launch_diagnostics' original.pk %}">Диагностика запуска</a></li>
+  {% endif %}
+  {% if original.status != 'draft' or perms.competitions.view_competition %}
+    <li><a href="{% url 'game_scoreboard' original.pk %}">Таблица очков</a></li>
+  {% endif %}
+{% endblock %}

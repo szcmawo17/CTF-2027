@@ -1,0 +1,6 @@
+{% extends "admin/index.html" %}
+{% load ctf_admin %}
+
+{% block content %}
+  {% with app_list=app_list|competition_sections %}{{ block.super }}{% endwith %}
+{% endblock %}

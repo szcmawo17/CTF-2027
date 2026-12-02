@@ -1,0 +1,70 @@
+/* Keep Django's light, dark and automatic theme controls and native widgets. */
+:root, html[data-theme] {
+    --primary: #216761;
+    --secondary: #205652;
+    --primary-fg: #fff;
+    --header-bg: #14232b;
+    --header-color: #e4f6f3;
+    --header-branding-color: #82e9dc;
+    --header-link-color: #f0f8f6;
+    --breadcrumbs-bg: #21383e;
+    --breadcrumbs-fg: #c5d8d9;
+    --breadcrumbs-link-fg: #fff;
+    --link-fg: light-dark(#12635d, #82e9dc);
+    --link-hover-color: light-dark(#064841, #b6fff2);
+    --link-selected-fg: var(--link-fg);
+    --body-bg: light-dark(#fbfdfc, #111920);
+    --darkened-bg: light-dark(#eff5f3, #1a252e);
+    --selected-bg: light-dark(#deece8, #273b40);
+    --selected-row: light-dark(#dff4e9, #223c35);
+    --button-bg: #256c64;
+    --button-hover-bg: #19534e;
+    --default-button-bg: #195b55;
+    --default-button-hover-bg: #103f3b;
+    --button-fg: #fff;
+    --font-family-primary: Inter, "Segoe UI", system-ui, sans-serif;
+}
+
+#header {
+    border-bottom: 3px solid #458d83;
+    gap: .75rem 1.5rem;
+}
+#site-name { font-size: clamp(1.15rem, 3vw, 1.65rem); font-weight: 650; }
+#content h1 { font-weight: 600; letter-spacing: -.025em; overflow-wrap: anywhere; }
+.dashboard .module, #changelist, .change-form fieldset.module {
+    border: 1px solid var(--hairline-color);
+    border-radius: .6rem;
+}
+.dashboard .module caption, .change-form fieldset.module > h2 { border-radius: .55rem .55rem 0 0; }
+.module caption { text-transform: none; font-size: .9rem; font-weight: 650; }
+.ctf-links { display: flex; flex-wrap: wrap; gap: .45rem 1rem; }
+.ctf-links a { text-decoration: underline; text-underline-offset: .15em; }
+.ctf-status {
+    display: inline-block;
+    padding: .18em .6em;
+    border: 1px solid currentColor;
+    border-radius: .4rem;
+    color: var(--body-quiet-color);
+}
+.ctf-status:is([data-state="open"], [data-state="registration"], [data-state="running"]) {
+    color: light-dark(#135c54, #90e7d8);
+}
+.ctf-status:is([data-state="pending"], [data-state="deploying"], [data-state="checking"]) {
+    color: light-dark(#75501a, #f4cd83);
+}
+.ctf-status[data-state="OK"] { color: light-dark(#1d6938, #94deb1); }
+.ctf-status:is([data-state="failed"], [data-state="review"], [data-state="expired"],
+               [data-state="ERROR"], [data-state="DOWN"], [data-state="MUMBLE"]) {
+    color: light-dark(#9e3241, #ffabb7);
+}
+.object-tools { flex-wrap: wrap; }
+:focus-visible { outline: 3px solid light-dark(#137669, #ffe09b); outline-offset: 2px; }
+@media (max-width: 767px) {
+    #header { flex-wrap: wrap; }
+    #header #branding { min-width: 0; }
+    #header #site-name { white-space: normal; }
+    .dashboard .module th, .dashboard .module td { overflow-wrap: anywhere; }
+}
+@media (prefers-reduced-motion: reduce) {
+    *, *::before, *::after { transition-duration: 0s !important; scroll-behavior: auto !important; }
+}
