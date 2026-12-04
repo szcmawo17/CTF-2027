@@ -23,31 +23,43 @@ ROOT = Path(__file__).resolve().parents[1]
 
 @contextmanager
 def browser_process(folder, *options):
+    using_docker = "--docker" in options
     env = dict(os.environ, TMPDIR=str(folder), TMP=str(folder), TEMP=str(folder), PYTHONIOENCODING="utf-8")
     with subprocess.Popen(
         [sys.executable, "-u", "demo.py", "browser", "--no-open", *options], cwd=ROOT, env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
     ) as process:
         lines = queue.Queue()
+        run_id = None
+        cleaned_runs = set()
 
         def read_output():
             for line in process.stdout:
-                lines.put(line.strip())
+                line = line.strip()
+                cleaned = re.fullmatch(r"Cleanup verified for demo-run ([0-9a-f]{32})", line)
+                if cleaned:
+                    cleaned_runs.add(cleaned[1])
+                lines.put(line)
             lines.put(None)
 
         reader = threading.Thread(target=read_output)
         reader.start()
         try:
             accounts = {}
-            deadline = time.monotonic() + 90
+            deadline = time.monotonic() + (900 if using_docker else 90)
             while True:
                 line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
                 if line is None or time.monotonic() > deadline:
-                    raise AssertionError("Browser demo did not reach the login prompt")
+                    raise AssertionError(f"Browser demo did not reach the login prompt (run {run_id})")
+                started = re.match(r"Docker demo-run ([0-9a-f]{32})\.", line)
+                if started:
+                    run_id = started[1]
                 if line.startswith(("red-captain  ", "blue-captain  ", "instructor  ")):
                     username, password = line.split()
                     accounts[username] = password
                 if line.startswith("Вход в игру: "):
+                    if using_docker and not run_id:
+                        raise AssertionError("Expected a labelled Docker run")
                     yield line.removeprefix("Вход в игру: "), accounts
                     break
         finally:
@@ -55,14 +67,16 @@ def browser_process(folder, *options):
                 if process.poll() is None:
                     process.stdin.write("\n")
                     process.stdin.flush()
-                    process.wait(timeout=30)
+                    process.wait(timeout=180 if using_docker else 30)
             finally:
                 if process.poll() is None:
                     process.kill()
                     process.wait(timeout=10)
                 reader.join()
         if process.returncode:
-            raise AssertionError(f"Browser demo exited with code {process.returncode}")
+            raise AssertionError(f"Browser demo exited with code {process.returncode} (run {run_id})")
+        if using_docker and run_id not in cleaned_runs:
+            raise AssertionError(f"Cleanup was not verified for demo-run {run_id}")
 
 
 def post_form(session, url, fields):
@@ -82,12 +96,11 @@ def is_listening(port):
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
-@skipUnless(os.environ.get("CTF_RUN_HTTP_INTEGRATION") == "1", "Requires opt-in for local HTTP servers")
-class BrowserDemoTests(SimpleTestCase):
-    def test_live_cli_keeps_instances_until_operator_exit(self):
+class LiveBrowserScenario:
+    def exercise_live_round(self, *options):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
-            with browser_process(folder, "--live") as (login, accounts):
+            with browser_process(folder, "--live", *options) as (login, accounts):
                 self.assertEqual(set(accounts), {"instructor", "red-captain", "blue-captain"})
                 database, = folder.glob("ctf-demo-*/demo.sqlite3")
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -126,6 +139,18 @@ class BrowserDemoTests(SimpleTestCase):
                     self.assertEqual(scores.text.count('class="total">22<'), 2)
             self.assertFalse(any(folder.glob("ctf-demo-*")))
             self.assertFalse(any(is_listening(port) for port in [*ports, urlsplit(login).port]))
+
+
+@skipUnless(os.environ.get("CTF_RUN_DOCKER_INTEGRATION") == "1", "Requires opt-in for disposable Docker resources")
+class DockerBrowserTests(LiveBrowserScenario, SimpleTestCase):
+    def test_live_containers_serve_round_until_operator_exit(self):
+        self.exercise_live_round("--docker")
+
+
+@skipUnless(os.environ.get("CTF_RUN_HTTP_INTEGRATION") == "1", "Requires opt-in for local HTTP servers")
+class BrowserDemoTests(LiveBrowserScenario, SimpleTestCase):
+    def test_live_cli_keeps_instances_until_operator_exit(self):
+        self.exercise_live_round()
 
     def test_default_browser_presents_completed_round_after_services_stop(self):
         with tempfile.TemporaryDirectory() as temporary:
