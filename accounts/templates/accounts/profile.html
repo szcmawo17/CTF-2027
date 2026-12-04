@@ -6,9 +6,9 @@
 <header class="page-head"><h1>Личный кабинет</h1>
 <p>Имя пользователя: {{ user.username }}</p></header>
 <div class="split"><section class="panel"><h2>Контактные данные</h2>
-<form method="post">
+<form class="fields" method="post">
     {% csrf_token %}
-    {{ form.as_p }}
+    {{ form.as_div }}
     <button type="submit">Сохранить</button>
 </form>
 <p>Контактный email пока не подтверждается и не используется для входа.</p>
@@ -31,15 +31,17 @@
 <ul class="ledger">
     {% for invitation in pending_invitations %}
         <li>
-            {{ invitation.team.name }}
+            <strong>{{ invitation.team.name }}</strong>
+            <div class="actions">
             <form method="post" action="{% url 'team_invitation_accept' invitation.id %}">
                 {% csrf_token %}
-                <button type="submit">Принять</button>
+                <button type="submit" aria-label="Принять приглашение в {{ invitation.team.name }}">Принять</button>
             </form>
             <form method="post" action="{% url 'team_invitation_decline' invitation.id %}">
                 {% csrf_token %}
-                <button type="submit">Отклонить</button>
+                <button class="quiet" type="submit" aria-label="Отклонить приглашение в {{ invitation.team.name }}">Отклонить</button>
             </form>
+            </div>
         </li>
     {% empty %}
         <li>Новых приглашений нет.</li>

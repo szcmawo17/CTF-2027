@@ -6,9 +6,9 @@
 <section class="panel form-page">
 <h1>Вход в CTF Platform</h1>
 
-<form method="post">
+<form class="fields" method="post">
     {% csrf_token %}
-    {{ form.as_p }}
+    {{ form.as_div }}
     <button type="submit">Войти</button>
 </form>
 

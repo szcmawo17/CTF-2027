@@ -57,6 +57,7 @@ p { color: var(--muted); }
 .split { grid-template-columns: minmax(0,1.5fr) minmax(0,1fr); }
 .panel,.empty.wide { border: 1px solid var(--edge); border-radius: 14px; background: var(--surface); padding: clamp(1rem,2.4vw,1.9rem); min-width: 0; }
 .panel + .panel:not(.cards > *, .split > *), .panel + .cards { margin-top: 1rem; }
+.split + .panel { margin-top: 1rem; }
 .panel h2 { margin-bottom: 1rem; }
 .section-title { flex-wrap: wrap; margin-bottom: 1rem; gap: .75rem; }
 .section-title h2 { margin: 0; }
@@ -93,18 +94,25 @@ button:hover,.button:hover { background: #a0f4e9; color: #0b2424; }
 .auth .button { color: #0b2424; }
 .bar button,.small { padding: .45rem .8rem; }
 label { display: block; font-weight: 600; }
+.fields { display: grid; gap: 1.15rem; }
+.fields > button { justify-self: start; }
+.fields .helptext { margin-block: .3rem; }
+.fields .helptext ul { padding-inline-start: 1.35rem; margin-block: .3rem; }
+.fields .errorlist { margin: .4rem 0; padding-inline-start: 1.8rem; }
 input:not([type=hidden]),select,textarea { display: block; width: 100%; max-width: 36rem; margin-top: .3rem; padding: .68rem; font: inherit; background: #0d151d; border: 1px solid #647686; color: var(--text); border-radius: 6px; }
 .panel form { margin-top: .85rem; }
+.fields [aria-invalid=true] { border-color: #ff9ea6; }
 .scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--edge); border-radius: 8px; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th,td { text-align: left; padding: .75rem .9rem; }
 thead { background: #202c37; color: #c1cfd7; font-size: .85rem; }
 tbody tr + tr { border-top: 1px solid var(--edge); }
 .scores { min-width: 31rem; }
-.scores td, .scores thead th:not(:first-child) { text-align: right; }
+.scores td, .scores thead th:nth-child(n+3) { text-align: right; }
+.scores .rank { text-align: left; font-family: var(--mono); }
 .scores td.empty { text-align: center; }
 .leader { background: #193330; }
-.leader th { box-shadow: inset 3px 0 var(--accent); }
+.leader .rank { box-shadow: inset 3px 0 var(--accent); color: var(--accent); }
 .total { color: var(--accent); font: 700 1.25rem var(--mono); }
 .hint,.helptext { color: var(--muted); font-size: .88rem; }
 .messages li,.errorlist,[role=alert] { border-left: 3px solid var(--accent); padding: .75rem 1rem; background: #203139; margin-bottom: 1rem; }

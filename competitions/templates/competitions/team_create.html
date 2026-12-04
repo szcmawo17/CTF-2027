@@ -3,11 +3,12 @@
 {% block title %}Создать команду — CTF Platform{% endblock %}
 
 {% block content %}
+<a class="back" href="{% url 'profile' %}#teams">← Мои команды</a>
 <section class="panel form-page">
 <h1>Создать команду</h1>
-<form method="post">
+<form class="fields" method="post">
     {% csrf_token %}
-    {{ form.as_p }}
+    {{ form.as_div }}
     <button type="submit">Создать команду</button>
 </form>
 </section>

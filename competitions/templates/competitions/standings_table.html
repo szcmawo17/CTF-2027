@@ -1,0 +1,20 @@
+<div class="scroll" role="region" aria-label="Рейтинг команд" tabindex="0">
+    <table class="scores">
+        <thead><tr>
+            <th scope="col">Место</th><th scope="col">Команда</th>
+            <th scope="col" lang="en">Attack</th><th scope="col" lang="en">Defense</th>
+            <th scope="col" lang="en">Availability</th><th scope="col" lang="en">Total</th>
+        </tr></thead>
+        <tbody>
+        {% for row in rows %}
+            <tr{% if row.rank == 1 %} class="leader"{% endif %}>
+                <td class="rank">{{ row.rank }}</td><th scope="row">{{ row.team.name }}</th>
+                <td>{{ row.attack }}</td><td>{{ row.defense }}</td><td>{{ row.availability }}</td>
+                <td class="total">{{ row.total }}</td>
+            </tr>
+        {% empty %}
+            <tr><td colspan="6" class="empty">Команд пока нет.</td></tr>
+        {% endfor %}
+        </tbody>
+    </table>
+</div>

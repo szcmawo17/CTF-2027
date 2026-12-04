@@ -2,12 +2,11 @@
 {% block title %}Таблица очков — {{ competition.name }}{% endblock %}
 {% block content %}
 <a class="back" href="{% url 'competition_detail' competition.id %}">← {{ competition.name }}</a>
-<header class="page-head"><p class="kicker">{{ competition.name }}</p><h1>Таблица очков</h1>
+<header class="page-head"><p class="kicker">{{ competition.name }} · {{ competition.get_status_display }}</p><h1>Таблица очков</h1>
 <p class="intro">Очки защиты и доступности начисляются при завершении раунда.</p>
-{% if user.is_authenticated %}<a class="arrow" href="{% url 'game_detail' competition.id %}">Игровой цикл →</a>{% endif %}</header>
+<div class="actions">{% if can_view_game %}<a class="arrow" href="{% url 'game_detail' competition.id %}">Игровой цикл →</a>{% endif %}
+{% if organizer %}<a class="arrow" href="{% url 'organizer_overview' competition.id %}">Обзор организатора →</a>{% endif %}</div></header>
 <section class="panel"><div class="section-title"><h2>Рейтинг команд</h2><span class="badge {{ competition.status }}">{% if competition.status == "finished" %}Итоговый{% else %}Предварительный{% endif %}</span></div>
-<div class="scroll" role="region" aria-label="Рейтинг команд" tabindex="0"><table class="scores"><thead><tr><th scope="col">Команда</th><th scope="col">Attack</th><th scope="col">Defense</th><th scope="col">Availability</th><th scope="col">Total</th></tr></thead><tbody>
-{% for row in rows %}<tr {% if row.total == rows.0.total %}class="leader"{% endif %}><th scope="row">{{ row.team.name }}</th><td>{{ row.attack }}</td><td>{{ row.defense }}</td><td>{{ row.availability }}</td><td class="total">{{ row.total }}</td></tr>
-{% empty %}<tr><td colspan="5" class="empty">Команд пока нет.</td></tr>{% endfor %}</tbody></table></div>
+{% include 'competitions/standings_table.html' with rows=rows only %}
 <p class="hint">Атака +10 за флаг соперника один раз на команду · Защита +10 за сохранённый и никем не сданный флаг · Доступность +1 за успешную проверку</p></section>
-<section class="panel"><h2>Последние раунды</h2><ul class="ledger">{% for round in rounds %}<li><strong>Раунд {{ round.number }}</strong> <span class="badge {{ round.state }}">{{ round.get_state_display }}</span> <code>{{ round.checker_backend }}</code><p>{{ round.started_at }} — {{ round.expires_at }}</p></li>{% empty %}<li class="empty">Раундов нет.</li>{% endfor %}</ul></section>{% endblock %}
+<section class="panel"><h2>Последние раунды</h2><ul class="ledger">{% for round in rounds %}<li><strong>Раунд {{ round.number }}</strong> <span class="badge {{ round.state }}">{{ round.get_state_display }}</span> <code>{{ round.checker_backend|upper }}</code><p>Начало {{ round.started_at|date:"d.m.Y H:i T" }} · {% if round.finished_at %}Завершён {{ round.finished_at|date:"d.m.Y H:i T" }}{% else %}Приём до {{ round.expires_at|date:"d.m.Y H:i T" }}{% endif %}</p></li>{% empty %}<li class="empty">Раундов нет.</li>{% endfor %}</ul></section>{% endblock %}

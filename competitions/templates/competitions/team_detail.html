@@ -3,6 +3,7 @@
 {% block title %}{{ team.name }} — CTF Platform{% endblock %}
 
 {% block content %}
+<a class="back" href="{% url 'profile' %}#teams">← Мои команды</a>
 <header class="page-head"><h1>{{ team.name }}</h1>
 <p>Ваша роль: {{ membership.get_role_display }}</p>
 
@@ -11,16 +12,16 @@
 <ul class="ledger">
     {% for member in memberships %}
         <li>
-            {{ member.user.username }} — {{ member.get_role_display }}
+            <strong>{{ member.user.username }}</strong> · {{ member.get_role_display }}
             {% if is_captain and not roster_locked and member.role == "member" %}
-                <form method="post" action="{% url 'team_transfer_captain' team.id member.id %}">
+                <div class="actions"><form method="post" action="{% url 'team_transfer_captain' team.id member.id %}">
                     {% csrf_token %}
-                    <button type="submit">Назначить капитаном</button>
+                    <button class="quiet" type="submit" aria-label="Назначить капитаном {{ member.user.username }}">Назначить капитаном</button>
                 </form>
                 <form method="post" action="{% url 'team_remove_member' team.id member.id %}">
                     {% csrf_token %}
-                    <button type="submit">Исключить</button>
-                </form>
+                    <button class="quiet" type="submit" aria-label="Исключить из команды {{ member.user.username }}">Исключить</button>
+                </form></div>
             {% endif %}
         </li>
     {% endfor %}
@@ -30,12 +31,13 @@
 {% if is_captain %}
 <section class="panel">
     <h2>Пригласить пользователя</h2>
-    <form method="post" action="{% url 'team_invite' team.id %}">
+    <form class="fields" method="post" action="{% url 'team_invite' team.id %}">
         {% csrf_token %}
-        {{ invitation_form.as_p }}
+        {{ invitation_form.as_div }}
         <button type="submit">Пригласить</button>
     </form>
 
+</section><section class="panel">
     <h2>Ожидающие приглашения</h2>
     <ul class="ledger">
         {% for invitation in pending_invitations %}
@@ -43,7 +45,7 @@
                 {{ invitation.invitee.username }}
                 <form method="post" action="{% url 'team_invitation_cancel' invitation.id %}">
                     {% csrf_token %}
-                    <button type="submit">Отозвать</button>
+                    <button class="quiet" type="submit" aria-label="Отозвать приглашение для {{ invitation.invitee.username }}">Отозвать</button>
                 </form>
             </li>
         {% empty %}

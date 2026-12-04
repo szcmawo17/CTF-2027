@@ -1,21 +1,26 @@
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
-from django.db.models import Exists, Max, OuterRef
+from django.db import transaction
+from django.db.models import Exists, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
+from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_POST
 
-from .game_services import finish_round, open_round, player_for, scoreboard, submit_flag
+from .game_services import finish_round, open_round, player_for, submit_flag
 from .defense_services import apply_defense
 from .models import CheckerRun, Competition, DefenseAction, Round, Service
 from .organizer import competition_overview
 from .services import is_organizer, require_organizer
+from .standings import ranked_scoreboard
+from .views import game_navigation
 
 
 @login_required
 @require_GET
+@transaction.atomic
 def organizer_overview(request, competition_id):
     require_organizer(request.user)
     competition = get_object_or_404(Competition, pk=competition_id)
@@ -54,7 +59,11 @@ def game_detail(request, competition_id):
         "competition": competition, "game_round": game_round, "organizer": organizer,
         "player": player, "own_results": own_results,
         "defendable": defendable, "defense_history": history,
-        "next_number": (competition.rounds.aggregate(n=Max("number"))["n"] or 0) + 1,
+        "next_number": game_round.number + 1 if game_round else 1,
+        "submissions_open": (
+            competition.status == "running" and game_round is not None
+            and game_round.state == "open" and timezone.now() < game_round.expires_at
+        ),
         "captures": player.captures.order_by("-created_at")[:20] if player else [],
     })
 
@@ -127,6 +136,7 @@ def game_scoreboard(request, competition_id):
     if competition.status == "draft" and not request.user.has_perm("competitions.view_competition"):
         raise Http404
     return render(request, "competitions/scoreboard.html", {
-        "competition": competition, "rows": scoreboard(competition),
+        "competition": competition, "rows": ranked_scoreboard(competition),
+        **game_navigation(competition, request.user),
         "rounds": competition.rounds.all()[:50],
     })

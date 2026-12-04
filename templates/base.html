@@ -1,4 +1,4 @@
-{% load static %}
+{% load static i18n %}
 <!DOCTYPE html>
 <html lang="ru">
 <head>
@@ -7,6 +7,7 @@
     <meta name="color-scheme" content="dark">
     <title>{% block title %}CTF Platform{% endblock %}</title>
     <link rel="stylesheet" href="{% static 'competitions/platform.css' %}">
+    {% block extra_css %}{% endblock %}
 </head>
 <body>
 <a class="skip" href="#main">К содержимому</a>
@@ -16,12 +17,12 @@
         <a href="{% url 'competition_list' %}" {% if request.resolver_match.url_name == 'competition_list' %}aria-current="page"{% elif competition %}class="current"{% endif %}>Соревнования</a>
         {% if user.is_authenticated %}<a href="{% url 'profile' %}" {% if request.resolver_match.url_name == 'profile' %}aria-current="page"{% endif %}>Личный кабинет</a>{% endif %}
     </nav>
-    <div class="auth">{% if user.is_authenticated %}<span class="identity">{{ user.username }}</span>
+    <div class="auth">{% if user.is_authenticated %}<span class="identity" title="{{ user.username }}">{{ user.username }}</span>
         <form method="post" action="{% url 'logout' %}">{% csrf_token %}<button class="quiet">Выйти</button></form>
     {% else %}<a href="{% url 'login' %}">Войти</a><a class="button small" href="{% url 'signup' %}">Регистрация</a>{% endif %}</div>
 </div></header>
 <main id="main" class="wrap" tabindex="-1">
-    {% if messages %}<ul class="messages" aria-label="Уведомления">{% for message in messages %}<li class="{{ message.tags }}" role="status">{{ message }}</li>{% endfor %}</ul>{% endif %}
-    {% block content %}{% endblock %}
+    {% if messages %}<ul class="messages" aria-label="Уведомления">{% for message in messages %}<li class="{{ message.tags }}" role="{% if message.level_tag == 'error' %}alert{% else %}status{% endif %}">{{ message }}</li>{% endfor %}</ul>{% endif %}
+    {% language "ru" %}{% block content %}{% endblock %}{% endlanguage %}
 </main>
 </body></html>

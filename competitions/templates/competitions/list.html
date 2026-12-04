@@ -11,10 +11,10 @@
 <article class="panel event">
     <span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
     <h3><a href="{% url 'competition_detail' competition.id %}">{{ competition.name }}</a></h3>
-    {% if competition.description %}<p>{{ competition.description }}</p>{% endif %}
-    <div class="teams"><span class="label">Команды · {{ competition.participations.all|length }}</span>
-    <ul class="chips">{% for participation in competition.participations.all %}<li>{{ participation.team.name }}</li>{% empty %}<li>Команд пока нет</li>{% endfor %}</ul></div>
-    <a class="arrow" href="{% url 'competition_detail' competition.id %}" aria-label="Подробнее о соревновании {{ competition.name }}">Подробнее <span aria-hidden="true">→</span></a>
+    {% if competition.description %}<p>{{ competition.description|truncatechars:240 }}</p>{% endif %}
+    <div class="teams"><span class="label">Команды · {{ competition.active_participations|length }}</span>
+    <ul class="chips">{% for participation in competition.active_participations %}<li>{{ participation.team.name }}</li>{% empty %}<li>Команд пока нет</li>{% endfor %}</ul></div>
+    <a class="arrow" href="{% url 'game_scoreboard' competition.id %}" aria-label="Таблица очков соревнования {{ competition.name }}">Таблица очков <span aria-hidden="true">→</span></a>
 </article>
 {% empty %}<div class="empty wide"><i class="flag-icon" aria-hidden="true"></i><h3>Пока нет доступных соревнований.</h3><p>Здесь появятся соревнования, когда организатор откроет их для просмотра.</p></div>{% endfor %}
 </div>{% endblock %}
