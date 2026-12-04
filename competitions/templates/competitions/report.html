@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Отчёт о соревновании — {{ competition.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'organizer_overview' competition.pk %}">← Обзор организатора</a>
+<header class="page-head">
+  <p class="kicker">{{ competition.name }}</p>
+  <h1>Отчёт о соревновании</h1>
+  <p><span class="badge {{ competition.status }}">{{ competition.get_status_display }}</span>
+    Сформирован <time datetime="{{ generated_at|date:'c' }}">{{ generated_at|date:"d.m.Y H:i:s T" }}</time>
+  </p>
+  <dl class="overview-counts">
+    <div><dt>Команд в рейтинге</dt><dd>{{ rows|length }}</dd></div>
+    <div><dt>Завершено раундов</dt><dd>{{ finished_rounds }}</dd></div>
+  </dl>
+  <a class="button" href="{% url 'organizer_scores_csv' competition.pk %}">Скачать результаты в CSV</a>
+</header>
+<section class="panel">
+  <h2>{{ results_status }} результаты</h2>
+  {% include "competitions/standings_table.html" with rows=rows only %}
+  {% if results_status == "Предварительные" %}<p class="hint">В таблице учтены начисления на момент формирования отчёта. Очки защиты и доступности фиксируются при завершении раунда.</p>{% endif %}
+</section>
+<section class="panel">
+  <h2>Проверки за все раунды</h2>
+  {% if check_summary %}
+    <div class="scroll" tabindex="0" role="region" aria-label="Количество результатов по виду проверки">
+      <table>
+        <thead><tr><th scope="col">Проверка</th><th scope="col">Успешно (OK)</th><th scope="col">Недоступен (DOWN)</th><th scope="col">Неверный ответ (MUMBLE)</th><th scope="col">Ошибка (ERROR)</th><th scope="col">Не проверено</th></tr></thead>
+        <tbody>{% for label, totals in check_summary %}<tr><th scope="row">{{ label }}</th>
+          {% for total in totals %}<td>{{ total }}</td>{% endfor %}
+        </tr>{% endfor %}</tbody>
+      </table>
+    </div>
+  {% else %}<p>В этом соревновании ещё нет записей о проверках.</p>{% endif %}
+</section>
+{% endblock %}

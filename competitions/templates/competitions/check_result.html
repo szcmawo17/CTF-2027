@@ -1,0 +1,1 @@
+{% if result %}<span class="badge service-result {{ result }}">{{ result }} · {% if result == "OK" %}успешно{% elif result == "DOWN" %}недоступен{% elif result == "MUMBLE" %}неверный ответ{% else %}ошибка проверки{% endif %}</span>{% else %}<span class="hint">Не проверено</span>{% endif %}

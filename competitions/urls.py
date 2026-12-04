@@ -1,10 +1,12 @@
 from django.urls import path
 
-from . import game_views, views
+from . import game_views, report_views, views
 
 
 urlpatterns = [
     path("<int:competition_id>/organizer/", game_views.organizer_overview, name="organizer_overview"),
+    path("<int:competition_id>/organizer/report/", report_views.organizer_report, name="organizer_report"),
+    path("<int:competition_id>/organizer/results.csv", report_views.organizer_scores_csv, name="organizer_scores_csv"),
     path("<int:competition_id>/game/defense/<int:service_id>/", game_views.game_apply_defense, name="game_apply_defense"),
     path("<int:competition_id>/game/", game_views.game_detail, name="game_detail"),
     path("<int:competition_id>/scores/", game_views.game_scoreboard, name="game_scoreboard"),
