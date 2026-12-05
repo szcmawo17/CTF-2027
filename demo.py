@@ -1,8 +1,10 @@
-"""Run with the project venv: python demo.py browser | verify | verify-docker | http | docker."""
+"""Run with the project venv: python demo.py browser | verify | verify-docker | http | docker | docker-status."""
 import argparse
+import json
 import os
 import secrets
 import tempfile
+import uuid
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -26,7 +28,8 @@ def demo_instances(directory, *, use_docker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("verify", "verify-docker", "http", "docker", "browser"))
+    parser.add_argument("mode", choices=("verify", "verify-docker", "http", "docker", "browser", "docker-status"))
+    parser.add_argument("--run-id", type=uuid.UUID, help="Limit docker-status to one demo UUID")
     parser.add_argument("--docker", action="store_true", help="Prepare the browser demo using local Docker")
     parser.add_argument("--live", action="store_true", help="Keep a local HTTP round open for the browser demo")
     parser.add_argument("--rounds", type=int, help="Automatically play this many live rounds, then finish")
@@ -40,6 +43,16 @@ def main():
         parser.error("--rounds requires browser --live and a positive round count")
     if args.round_seconds is not None and (args.rounds is None or not 30 <= args.round_seconds <= 3600):
         parser.error("--round-seconds requires --rounds and a duration between 30 and 3600 seconds")
+    if args.run_id is not None and mode != "docker-status":
+        parser.error("--run-id applies only to docker-status")
+    if mode == "docker-status":
+        from competitions.demo_inventory import local_demo_inventory
+        try:
+            report = local_demo_inventory(args.run_id.hex if args.run_id is not None else None)
+        except RuntimeError as error:
+            parser.exit(1, f"{error}\n")
+        print(json.dumps(report, indent=2, sort_keys=True))
+        return
     duration = args.round_seconds or 900
     import django
     from django.core.management import call_command

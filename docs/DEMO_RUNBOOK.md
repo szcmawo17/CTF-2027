@@ -136,14 +136,32 @@ docker --host npipe:////./pipe/docker_engine ps -a
 
 Для каждого экземпляра создаются отдельная bridge-сеть и том для `/data`. До старта проверяются UID/GID 10001, read-only rootfs, сброс всех capabilities, no-new-privileges, память 128 МиБ, половина CPU, 64 PID, отсутствие устройств и привязок файлов хоста. После старта сверяются фактическая сеть и единственный порт на 127.0.0.1. Рабочие данные Django, ключ и Docker socket в том не помещаются. Экземпляр получает только собственный checker-токен.
 
-В конце ожидается строка `Cleanup verified for demo-run` с UUID. Очистка ограничена меткой, именами текущего запуска и проверкой прежних ID контейнеров. При принудительном завершении процесса можно проверить ресурсы командами чтения, подставив напечатанный UUID. Общий build cache и базовый образ Docker могут сохраниться.
+В конце ожидается строка `Cleanup verified for demo-run` с UUID. Очистка ограничена меткой, именами текущего запуска и проверкой прежних ID контейнеров. Общий build cache и базовый образ Docker могут сохраниться.
+
+### Проверить ресурсы после показа или обрыва терминала
+
+В отдельном PowerShell выполните команду, даже если UUID показа потерян:
+
+~~~powershell
+.\venv\Scripts\python.exe demo.py docker-status
+~~~
+
+Поле `runs` в JSON группирует ресурсы по UUID из метки `ctf.demo_run`. У полностью запущенного стенда в обычном показе будут четыре контейнера (`containers`), из них четыре работающих (`running_containers`), четыре тома, четыре сети и один образ. После выхода проверьте конкретный запуск:
 
 ~~~powershell
 $runId = '<UUID из вывода>'
-docker ps -a --filter "label=ctf.demo_run=$runId"
-docker volume ls --filter "label=ctf.demo_run=$runId"
-docker network ls --filter "label=ctf.demo_run=$runId"
-docker image ls --filter "label=ctf.demo_run=$runId"
+.\venv\Scripts\python.exe demo.py docker-status --run-id $runId
+~~~
+
+Пустое поле `runs` при успешном выполнении означает, что Docker не вернул ресурсов с этой меткой. Счётчик `invalid_run_labels` показывает, сколько ресурсов в ответах Docker имеют метку некорректного формата. Ошибка Engine или предупреждение Docker о неполном списке томов завершают команду с ненулевым кодом.
+
+Команда читает четыре списка последовательно. Во время запуска или остановки числа могут отражать промежуточное состояние. Если после прерванного показа видны ресурсы, повторите запрос и сверьте UUID с терминалом организатора. Запись в отчёте может принадлежать действующему показу. Для просмотра имён ресурсов этого запуска через Docker CLI используйте тот же локальный Engine:
+
+~~~powershell
+docker --host npipe:////./pipe/docker_engine ps -a --filter "label=ctf.demo_run=$runId" --format '{{.Names}} {{.State}}'
+docker --host npipe:////./pipe/docker_engine volume ls --filter "label=ctf.demo_run=$runId"
+docker --host npipe:////./pipe/docker_engine network ls --filter "label=ctf.demo_run=$runId"
+docker --host npipe:////./pipe/docker_engine image ls --filter "label=ctf.demo_run=$runId"
 ~~~
 
 ## Миграция и совместимость

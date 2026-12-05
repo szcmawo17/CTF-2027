@@ -1,6 +1,7 @@
 """Exercise the actual CLI, cookie sessions, ephemeral SQLite and socket lifetime."""
 import csv
 import io
+import json
 import os
 import queue
 import re
@@ -26,6 +27,12 @@ from .test_game_engine import GameFixtures
 
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def docker_status(*options):
+    result = subprocess.run([sys.executable, "demo.py", "docker-status", *options], cwd=ROOT,
+                            capture_output=True, check=True, timeout=60)
+    return json.loads(result.stdout)["runs"]
 
 
 @contextmanager
@@ -70,6 +77,10 @@ def browser_process(folder, *options):
                 if line.startswith("Вход в игру: "):
                     if using_docker and not run_id:
                         raise AssertionError("Expected a labelled Docker run")
+                    if using_docker:
+                        expected = {"containers": 4, "running_containers": 4, "volumes": 4, "networks": 4, "images": 1}
+                        if docker_status().get(run_id) != expected:
+                            raise AssertionError(f"Unexpected live inventory for demo-run {run_id}")
                     yield line.removeprefix("Вход в игру: "), accounts
                     break
         finally:
@@ -87,6 +98,8 @@ def browser_process(folder, *options):
             raise AssertionError(f"Browser demo exited with code {process.returncode} (run {run_id})")
         if using_docker and run_id not in cleaned_runs:
             raise AssertionError(f"Cleanup was not verified for demo-run {run_id}")
+        if using_docker and docker_status("--run-id", run_id):
+            raise AssertionError(f"Inventory still contains resources for demo-run {run_id}")
 
 
 def post_form(session, url, fields):

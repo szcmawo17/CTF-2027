@@ -1,6 +1,5 @@
 """Resources for one local demo. All names originate here, never from requests."""
 import io
-import os
 import tarfile
 import uuid
 from contextlib import contextmanager
@@ -8,9 +7,8 @@ from pathlib import Path
 
 import docker
 
+from .demo_inventory import LOCAL_ENGINE, RUN_LABEL
 from .training_infrastructure import _validated_port, container_options
-
-RUN_LABEL = "ctf.demo_run"
 
 
 def validate_sandbox(attrs, image, volume, network, run, *, started):
@@ -59,8 +57,7 @@ def docker_instances():
     prefix = f"ctf-demo-{run}"
     labels = {RUN_LABEL: run}
     selector = {"label": f"{RUN_LABEL}={run}"}
-    url = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
-    client = docker.DockerClient(base_url=url, timeout=30)
+    client = docker.DockerClient(base_url=LOCAL_ENGINE, timeout=30)
     tag = f"{prefix}:local"
     names = set()
     try:
