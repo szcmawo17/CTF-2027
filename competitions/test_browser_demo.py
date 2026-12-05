@@ -1,4 +1,6 @@
 """Exercise the actual CLI, cookie sessions, ephemeral SQLite and socket lifetime."""
+import csv
+import io
 import os
 import queue
 import re
@@ -120,9 +122,22 @@ class LiveBrowserScenario:
                                           "red-captain", accounts)
                     self.assertEqual(player_page.status_code, 200)
                     self.assertEqual(captain.get(overview.url, timeout=5).status_code, 403)
-                    action = re.search(r'action="([^"]+/defense/\d+/)"', player_page.text).group(1)
+                    defense_forms = re.findall(r'<form[^>]*action="([^"]+/defense/\d+/)"[^>]*>(.*?)</form>',
+                                               player_page.text, re.S)
+                    action, = [url for url, form in defense_forms if "Применить защиту — Notes" in form]
                     defense = post_form(captain, urljoin(game, action), {})
                     self.assertTrue("Экземпляр подтвердил" in defense.text, "Captain's defense was not confirmed")
+                    self.assertTrue('class="badge confirmed"' in defense.text)
+                    with requests.Session() as blue:
+                        blue_page = sign_in(blue, login.split("?")[0] + "?next=" + urlsplit(game).path,
+                                            "blue-captain", accounts)
+                        self.assertTrue("Действий защиты пока нет" in blue_page.text)
+                    export = urljoin(overview.url, "results.csv")
+                    self.assertEqual(captain.get(export, timeout=5).status_code, 403)
+                    before = organizer.get(export, timeout=5)
+                    before.raise_for_status()
+                    rows = list(csv.reader(io.StringIO(before.content.decode("utf-8-sig"))))
+                    self.assertEqual([row[4] for row in rows[1:]], ["0", "0"])
                     game_page = organizer.get(game, timeout=5)
                     finish = re.search(r'action="([^"]+/finish/\d+/)"', game_page.text).group(1)
                     self.assertEqual(organizer.post(urljoin(game, finish), timeout=5).status_code, 403)
@@ -137,6 +152,11 @@ class LiveBrowserScenario:
                     self.assertEqual(updated.text.count('class="badge OK"'), 12)
                     scores = organizer.get(urljoin(game, "../scores/"), timeout=5)
                     self.assertEqual(scores.text.count('class="total">22<'), 2)
+                    after = organizer.get(export, timeout=5)
+                    after.raise_for_status()
+                    rows = list(csv.reader(io.StringIO(after.content.decode("utf-8-sig"))))
+                    self.assertCountEqual(rows[1:], [[name, "0", "20", "2", "22", "Предварительные"]
+                                                     for name in ("Red", "Blue")])
             self.assertFalse(any(folder.glob("ctf-demo-*")))
             self.assertFalse(any(is_listening(port) for port in [*ports, urlsplit(login).port]))
 
