@@ -21,6 +21,7 @@ from .defense_services import apply_defense
 from .game_services import finish_round, open_round, scoreboard
 from .demo_browser import submit_instructor_sample
 from .models import CheckerJob, Competition, DefenseAction, FlagMaterial, ScoreEvent, Service, TeamService
+from .mutation import mutation_transaction
 from .participation_services import register_team
 from .services import create_team_services, finish_competition, open_registration, start_competition
 from .team_services import create_team
@@ -135,14 +136,30 @@ def install_round_data(game_round):
     return count
 
 
-def start_live(launch):
+def start_live(launch, *, duration=900):
     competition, organizer = prepare_competition(launch, (
         "Живой HTTP-раунд команд Red и Blue. У каждой команды есть Notes и Catalog. "
-        "Капитаны управляют защитой своих сервисов, организатор следит за проверками и завершает раунд."
+        "Капитаны управляют защитой своих сервисов, организатор следит за проверками и результатами."
     ), output=print)
-    game_round = open_round(competition, organizer, number=1, duration=15 * 60, backend="http")
+    game_round = open_round(competition, organizer, number=1, duration=duration, backend="http")
     install_round_data(game_round)
     return competition, organizer
+
+
+def advance_schedule(competition, organizer, number, last_number, duration):
+    """Return the number to wait for, or None once the scheduler yields control."""
+    if not competition.rounds.filter(number=number, state="finished").exists():
+        return number
+    # Serialize the handoff with organizer actions between rounds.
+    with mutation_transaction():
+        current = Competition.objects.get(pk=competition.pk)
+        if current.status != "running" or current.rounds.filter(number__gt=number).exists():
+            return None
+        if number == last_number:
+            finish_competition(current, organizer)
+            return None
+        next_round = open_round(current, organizer, number=number + 1, duration=duration, backend="http")
+        return next_round.number
 
 
 def play(launch, *, output=print):

@@ -87,7 +87,7 @@ def wait_for_operator(*, live):
         pass
 
 
-def present(competition, *, open_browser, organizer=None):
+def present(competition, *, open_browser, organizer=None, rounds=None, duration=None):
     with web_server() as origin:
         game = reverse("game_detail", args=[competition.pk])
         login = origin + reverse("login")
@@ -103,7 +103,11 @@ def present(competition, *, open_browser, organizer=None):
             print("1. Войдите как instructor и откройте обзор раунда и журнал проверок.")
             print("2. В приватном окне войдите капитаном и примените защиту своего сервиса.")
             print(f"Вход для капитана: {login}?{urlencode({'next': game})}")
-            print("3. Организатор завершает раунд. Обновите обзор после проверок и откройте таблицу очков.")
+            if rounds is None:
+                print("3. Организатор завершает раунд. Обновите обзор после проверок и откройте таблицу очков.")
+            else:
+                print(f"3. По расписанию пройдут раунды с 1 по {rounds}, по {duration} с. "
+                      "После итоговых проверок обновите обзор и откройте таблицу очков.")
         url = login + "?" + urlencode({"next": destination})
         print(f"Вход в игру: {url}", flush=True)
         if open_browser:
@@ -118,11 +122,15 @@ def show_results(competition, *, open_browser):
     present(competition, open_browser=open_browser)
 
 
-def serve_demo_queue(stop):
+def serve_demo_queue(stop, competition, organizer, rounds, duration):
     from .checker_worker import run_one
+    from .demo_round import advance_schedule
+    scheduled_number = 1 if rounds is not None else None
     try:
         while not stop.is_set():
             if not run_one():
+                if scheduled_number is not None and not stop.is_set():
+                    scheduled_number = advance_schedule(competition, organizer, scheduled_number, rounds, duration)
                 stop.wait(1)
     except Exception:
         print("Worker остановился. Проверьте очередь в обзоре и завершите показ клавишей Enter.", flush=True)
@@ -131,12 +139,12 @@ def serve_demo_queue(stop):
         connections.close_all()
 
 
-def show_live(competition, organizer, *, open_browser):
+def show_live(competition, organizer, *, open_browser, rounds=None, duration=900):
     stop = threading.Event()
     with ThreadPoolExecutor(max_workers=1, thread_name_prefix="demo-checker") as pool:
-        worker = pool.submit(serve_demo_queue, stop)
+        worker = pool.submit(serve_demo_queue, stop, competition, organizer, rounds, duration)
         try:
-            present(competition, open_browser=open_browser, organizer=organizer)
+            present(competition, open_browser=open_browser, organizer=organizer, rounds=rounds, duration=duration)
         finally:
             stop.set()
             worker.result()

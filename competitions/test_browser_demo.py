@@ -17,7 +17,12 @@ from unittest import skipUnless
 from urllib.parse import urljoin, urlsplit
 
 import requests
-from django.test import SimpleTestCase
+from django.test import SimpleTestCase, TestCase
+
+from .demo_round import advance_schedule
+from .game_services import finish_round
+from .services import finish_competition
+from .test_game_engine import GameFixtures
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,7 +56,10 @@ def browser_process(folder, *options):
             deadline = time.monotonic() + (900 if using_docker else 90)
             while True:
                 line = lines.get(timeout=max(0.1, deadline - time.monotonic()))
-                if line is None or time.monotonic() > deadline:
+                if line is None:
+                    code = process.wait(timeout=10)
+                    raise AssertionError(f"Browser demo exited before login (code {code}, run {run_id})")
+                if time.monotonic() > deadline:
                     raise AssertionError(f"Browser demo did not reach the login prompt (run {run_id})")
                 started = re.match(r"Docker demo-run ([0-9a-f]{32})\.", line)
                 if started:
@@ -98,7 +106,56 @@ def is_listening(port):
         return sock.connect_ex(("127.0.0.1", port)) == 0
 
 
+class ScheduleHandoffTests(GameFixtures, TestCase):
+    def test_manual_next_round_takes_over_schedule(self):
+        finish_round(self.open(), self.organizer)
+        manual_round = self.open(number=2)
+        self.assertIsNone(advance_schedule(self.competition, self.organizer, 1, 2, 30))
+        manual_round.refresh_from_db()
+        self.assertEqual(manual_round.state, "open")
+        self.assertEqual(self.competition.rounds.count(), 2)
+
+    def test_manual_finish_stops_schedule(self):
+        finish_round(self.open(), self.organizer)
+        finish_competition(self.competition, self.organizer)
+        self.assertIsNone(advance_schedule(self.competition, self.organizer, 1, 2, 30))
+        self.assertEqual(self.competition.rounds.count(), 1)
+
+
 class LiveBrowserScenario:
+    def exercise_schedule(self, *options):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            with browser_process(folder, "--live", "--rounds", "2", "--round-seconds", "30", *options) as (login, accounts):
+                database, = folder.glob("ctf-demo-*/demo.sqlite3")
+                with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
+                    deadline = time.monotonic() + 150
+                    while db.execute("SELECT status FROM competitions_competition").fetchone()[0] != "finished":
+                        if time.monotonic() >= deadline:
+                            self.fail("Scheduled competition did not finish")
+                        time.sleep(0.5)
+                    rounds = db.execute(
+                        "SELECT number, state, checker_backend, started_at, expires_at, finished_at "
+                        "FROM competitions_round ORDER BY number"
+                    ).fetchall()
+                    self.assertEqual([row[:3] for row in rounds], [(1, "finished", "http"), (2, "finished", "http")])
+                    self.assertTrue(all(expires <= finished for _, _, _, _, expires, finished in rounds))
+                    self.assertGreaterEqual(rounds[1][3], rounds[0][5])
+                    self.assertEqual(db.execute(
+                        "SELECT state, result, COUNT(*) FROM competitions_checkerjob GROUP BY state, result"
+                    ).fetchall(), [("done", "OK", 24)])
+                    ports = [row[0] for row in db.execute("SELECT host_port FROM competitions_teamservice")]
+                with requests.Session() as organizer:
+                    overview = sign_in(organizer, login, "instructor", accounts)
+                    overview.raise_for_status()
+                    export = organizer.get(urljoin(overview.url, "results.csv"), timeout=5)
+                    export.raise_for_status()
+                    rows = list(csv.reader(io.StringIO(export.content.decode("utf-8-sig"))))
+                    self.assertCountEqual(rows[1:], [[name, "0", "40", "4", "44", "Итоговые"]
+                                                     for name in ("Red", "Blue")])
+            self.assertFalse(any(folder.glob("ctf-demo-*")))
+            self.assertFalse(any(is_listening(port) for port in [*ports, urlsplit(login).port]))
+
     def exercise_live_round(self, *options):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
@@ -163,12 +220,18 @@ class LiveBrowserScenario:
 
 @skipUnless(os.environ.get("CTF_RUN_DOCKER_INTEGRATION") == "1", "Requires opt-in for disposable Docker resources")
 class DockerBrowserTests(LiveBrowserScenario, SimpleTestCase):
+    def test_scheduled_rounds_finish_on_deadlines(self):
+        self.exercise_schedule("--docker")
+
     def test_live_containers_serve_round_until_operator_exit(self):
         self.exercise_live_round("--docker")
 
 
 @skipUnless(os.environ.get("CTF_RUN_HTTP_INTEGRATION") == "1", "Requires opt-in for local HTTP servers")
 class BrowserDemoTests(LiveBrowserScenario, SimpleTestCase):
+    def test_scheduled_rounds_finish_on_deadlines(self):
+        self.exercise_schedule()
+
     def test_live_cli_keeps_instances_until_operator_exit(self):
         self.exercise_live_round()
 

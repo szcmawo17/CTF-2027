@@ -29,11 +29,18 @@ def main():
     parser.add_argument("mode", choices=("verify", "verify-docker", "http", "docker", "browser"))
     parser.add_argument("--docker", action="store_true", help="Prepare the browser demo using local Docker")
     parser.add_argument("--live", action="store_true", help="Keep a local HTTP round open for the browser demo")
+    parser.add_argument("--rounds", type=int, help="Automatically play this many live rounds, then finish")
+    parser.add_argument("--round-seconds", type=int, help="Duration of each scheduled round (default: 900)")
     parser.add_argument("--no-open", action="store_true", help="Print the browser URL without opening a tab")
     args = parser.parse_args()
     mode = args.mode
     if mode != "browser" and (args.docker or args.no_open or args.live):
         parser.error("--docker, --live and --no-open apply only to browser mode")
+    if args.rounds is not None and (not args.live or args.rounds < 1):
+        parser.error("--rounds requires browser --live and a positive round count")
+    if args.round_seconds is not None and (args.rounds is None or not 30 <= args.round_seconds <= 3600):
+        parser.error("--round-seconds requires --rounds and a duration between 30 and 3600 seconds")
+    duration = args.round_seconds or 900
     import django
     from django.core.management import call_command
     from django.db import connections
@@ -62,8 +69,9 @@ def main():
             with demo_instances(directory, use_docker=(mode == "docker" or args.docker)) as launch:
                 if args.live:
                     from competitions.demo_browser import show_live
-                    competition, organizer = start_live(launch)
-                    show_live(competition, organizer, open_browser=not args.no_open)
+                    competition, organizer = start_live(launch, duration=duration)
+                    show_live(competition, organizer, open_browser=not args.no_open,
+                              rounds=args.rounds, duration=duration)
                     return
                 competition = play(launch)
             if mode == "browser":
