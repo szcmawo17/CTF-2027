@@ -8,7 +8,7 @@ from pathlib import Path
 import docker
 from requests.exceptions import RequestException
 
-from .demo_inventory import LOCAL_ENGINE, RUN_LABEL, demo_inventory
+from .demo_inventory import LOCAL_ENGINE, RUN_FILE, RUN_LABEL, demo_inventory
 from .training_infrastructure import _validated_port, container_options
 
 
@@ -95,7 +95,7 @@ def _cleanup_run(client, run, tag, names, existing):
 
 
 @contextmanager
-def docker_instances():
+def docker_instances(directory=None):
     run = uuid.uuid4().hex
     prefix = f"ctf-demo-{run}"
     labels = {RUN_LABEL: run}
@@ -113,6 +113,10 @@ def docker_instances():
         if (client.containers.list(all=True, filters=selector) or client.volumes.list(filters=selector)
                 or client.networks.list(filters=selector) or client.images.list(name=tag)):
             raise RuntimeError("Demo namespace already in use")
+        if directory is not None:
+            with (directory / RUN_FILE).open("xb") as marker:
+                marker.write((run + "\n").encode("ascii"))
+            print(f"Demo recovery directory: {directory}", flush=True)
         try:
             image = build_image(client, run, tag)
             if image.labels.get(RUN_LABEL) != run:

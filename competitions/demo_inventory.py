@@ -1,17 +1,55 @@
 """Read-only inventory of labelled resources on the local demo Engine."""
 import os
 import re
+import sqlite3
 from contextlib import closing
+from pathlib import Path
 
 import docker
 from requests.exceptions import RequestException
 
 
 RUN_LABEL = "ctf.demo_run"
+RUN_FILE = "docker-run.id"
 LOCAL_ENGINE = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
 
 
-def demo_inventory(api, run_id=None):
+def demo_registrations(directory):
+    """Read the demo's run marker and recorded container IDs without starting Django."""
+    directory = Path(directory).resolve()
+    try:
+        with (directory / RUN_FILE).open("rb") as marker:
+            data = marker.read(34)
+        if not re.fullmatch(rb"[0-9a-f]{32}\n", data):
+            raise RuntimeError("Invalid Docker demo run marker.")
+        database = (directory / "demo.sqlite3").as_uri() + "?mode=ro"
+        with closing(sqlite3.connect(database, uri=True)) as connection:
+            connection.execute("PRAGMA trusted_schema=OFF")
+            rows = connection.execute("SELECT id, container_id FROM competitions_teamservice ORDER BY id").fetchall()
+    except (OSError, sqlite3.Error):
+        raise RuntimeError("Cannot read the Docker run marker or temporary demo database.") from None
+    return data[:-1].decode("ascii"), rows
+
+
+def compare_registrations(rows, containers, run):
+    observed = {item["Id"]: item["Labels"].get("ctf.team_service_id") for item in containers
+                if (item.get("Labels") or {}).get(RUN_LABEL) == run}
+    result = {"matched": [], "missing": [], "unassigned": [], "label_mismatch": []}
+    for service_id, identity in rows:
+        if not identity:
+            state = "unassigned"
+        elif identity not in observed:
+            state = "missing"
+        elif observed[identity] != str(service_id):
+            state = "label_mismatch"
+        else:
+            state = "matched"
+        result[state].append(service_id)
+    result["unrecorded_containers"] = len(observed.keys() - {identity for _, identity in rows})
+    return result
+
+
+def demo_inventory(api, run_id=None, *, registrations=None):
     """Count list summaries without inspecting individual objects or their contents."""
     selector = {"label": f"{RUN_LABEL}={run_id}" if run_id else RUN_LABEL}
     volumes = api.volumes(filters=selector)
@@ -40,12 +78,16 @@ def demo_inventory(api, run_id=None):
             counts[kind] += 1
             if kind == "containers" and item["State"] == "running":
                 counts["running_containers"] += 1
-    return {"runs": runs, "invalid_run_labels": invalid_labels}
+    report = {"runs": runs, "invalid_run_labels": invalid_labels}
+    if registrations is not None:
+        report["run_id"] = run_id
+        report["services"] = compare_registrations(registrations, resources["containers"], run_id)
+    return report
 
 
-def local_demo_inventory(run_id):
+def local_demo_inventory(run_id, *, registrations=None):
     try:
         with closing(docker.APIClient(base_url=LOCAL_ENGINE, timeout=30)) as api:
-            return demo_inventory(api, run_id)
+            return demo_inventory(api, run_id, registrations=registrations)
     except (docker.errors.DockerException, RequestException) as error:
         raise RuntimeError(f"Local Docker inventory failed ({type(error).__name__}). Check Docker Desktop.") from None

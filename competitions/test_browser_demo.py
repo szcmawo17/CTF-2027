@@ -39,11 +39,17 @@ def docker_status(*options):
 
 
 @contextmanager
-def browser_process(folder, *options):
+def browser_process(folder, *options, expect_crash=False):
     using_docker = "--docker" in options
     env = dict(os.environ, TMPDIR=str(folder), TMP=str(folder), TEMP=str(folder), PYTHONIOENCODING="utf-8")
+    executable = sys.executable
+    if expect_crash and os.name == "nt" and sys.prefix != sys.base_prefix:
+        # A Windows venv executable launches a second process. Keep a handle
+        # to the interpreter serving Django, using the same venv as its launcher.
+        executable = sys._base_executable
+        env["__PYVENV_LAUNCHER__"] = sys.executable
     with subprocess.Popen(
-        [sys.executable, "-u", "demo.py", "browser", "--no-open", *options], cwd=ROOT, env=env,
+        [executable, "-u", "demo.py", "browser", "--no-open", *options], cwd=ROOT, env=env,
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
     ) as process:
         lines = queue.Queue()
@@ -84,7 +90,8 @@ def browser_process(folder, *options):
                         expected = {"containers": 4, "running_containers": 4, "volumes": 4, "networks": 4, "images": 1}
                         if docker_status().get(run_id) != expected:
                             raise AssertionError(f"Unexpected live inventory for demo-run {run_id}")
-                    yield line.removeprefix("Вход в игру: "), accounts
+                    yield SimpleNamespace(login=line.removeprefix("Вход в игру: "), accounts=accounts,
+                                          process=process, run_id=run_id)
                     break
         finally:
             try:
@@ -97,6 +104,10 @@ def browser_process(folder, *options):
                     process.kill()
                     process.wait(timeout=10)
                 reader.join()
+        if expect_crash:
+            if not process.returncode or run_id in cleaned_runs:
+                raise AssertionError("Expected the test demo to exit before its cleanup")
+            return
         if process.returncode:
             raise AssertionError(f"Browser demo exited with code {process.returncode} (run {run_id})")
         if using_docker and run_id not in cleaned_runs:
@@ -142,7 +153,8 @@ class LiveBrowserScenario:
     def exercise_schedule(self, *options):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
-            with browser_process(folder, "--live", "--rounds", "2", "--round-seconds", "30", *options) as (login, accounts):
+            with browser_process(folder, "--live", "--rounds", "2", "--round-seconds", "30", *options) as demo:
+                login, accounts = demo.login, demo.accounts
                 database, = folder.glob("ctf-demo-*/demo.sqlite3")
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                     deadline = time.monotonic() + 150
@@ -175,7 +187,8 @@ class LiveBrowserScenario:
     def exercise_live_round(self, *options):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
-            with browser_process(folder, "--live", *options) as (login, accounts):
+            with browser_process(folder, "--live", *options) as demo:
+                login, accounts = demo.login, demo.accounts
                 self.assertEqual(set(accounts), {"instructor", "red-captain", "blue-captain"})
                 database, = folder.glob("ctf-demo-*/demo.sqlite3")
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
@@ -236,6 +249,42 @@ class LiveBrowserScenario:
 
 @skipUnless(os.environ.get("CTF_RUN_DOCKER_INTEGRATION") == "1", "Requires opt-in for disposable Docker resources")
 class DockerBrowserTests(LiveBrowserScenario, SimpleTestCase):
+    def test_inventory_matches_preserved_database_after_demo_process_exit(self):
+        import docker
+        from .demo_docker import _cleanup_run
+        from .demo_inventory import LOCAL_ENGINE, demo_registrations
+
+        with tempfile.TemporaryDirectory() as temporary, closing(docker.DockerClient(base_url=LOCAL_ENGINE)) as client:
+            folder = Path(temporary)
+            existing = {c.id for c in client.containers.list(all=True, sparse=True)}
+            with browser_process(folder, "--live", "--docker", expect_crash=True) as demo:
+                directory, = folder.glob("ctf-demo-*")
+                run, rows = demo_registrations(directory)
+                self.assertEqual(run, demo.run_id)
+                self.assertEqual(len(rows), 4)
+                names = {f"ctf-demo-{run}-{pk}" for pk, _ in rows}
+                tag = f"ctf-demo-{run}:local"
+                try:
+                    demo.process.kill()
+                    demo.process.wait(timeout=30)
+                    self.assertFalse(is_listening(urlsplit(demo.login).port))
+                    database = directory / "demo.sqlite3"
+                    before = database.read_bytes()
+                    result = subprocess.run([sys.executable, "demo.py", "docker-status", "--demo-dir", str(directory)],
+                                            cwd=ROOT, capture_output=True, check=True, timeout=60)
+                    report = json.loads(result.stdout)
+                    self.assertEqual(report["run_id"], run)
+                    self.assertEqual(report["runs"][run]["running_containers"], 4)
+                    self.assertEqual(report["services"], {
+                        "matched": [pk for pk, _ in rows], "missing": [], "unassigned": [],
+                        "label_mismatch": [], "unrecorded_containers": 0,
+                    })
+                    self.assertTrue(before == database.read_bytes(), "Diagnostic changed the demo database")
+                finally:
+                    if demo.process.poll() is not None:
+                        _cleanup_run(client, run, tag, names, existing)
+            self.assertEqual(docker_status("--run-id", run), {})
+
     def test_busy_volume_leaves_only_the_protected_instance(self):
         import docker
         from .demo_docker import DemoCleanupError, _cleanup_run, docker_instances
@@ -285,7 +334,8 @@ class BrowserDemoTests(LiveBrowserScenario, SimpleTestCase):
     def test_default_browser_presents_completed_round_after_services_stop(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
-            with browser_process(folder) as (login, accounts):
+            with browser_process(folder) as demo:
+                login, accounts = demo.login, demo.accounts
                 self.assertEqual(set(accounts), {"red-captain", "blue-captain"})
                 with requests.Session() as captain:
                     page = sign_in(captain, login, "red-captain", accounts)

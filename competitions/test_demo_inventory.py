@@ -1,10 +1,12 @@
 import json
+import tempfile
+from pathlib import Path
 from unittest.mock import Mock, patch
 
 from django.test import SimpleTestCase
 from docker.errors import DockerException
 
-from .demo_inventory import RUN_LABEL, demo_inventory, local_demo_inventory
+from .demo_inventory import RUN_FILE, RUN_LABEL, demo_inventory, demo_registrations, local_demo_inventory
 
 
 class InventoryTests(SimpleTestCase):
@@ -46,6 +48,33 @@ class InventoryTests(SimpleTestCase):
         self.api.volumes.return_value = {"Volumes": [], "Warnings": ["private"]}
         with self.assertRaisesRegex(RuntimeError, "^Docker reported an incomplete volume listing"):
             demo_inventory(self.api)
+
+    def test_compare_registration_with_the_same_container_and_service_label(self):
+        run = "a" * 32
+        self.api.containers.return_value = [
+            {"Id": key, "State": "exited", "Labels": {RUN_LABEL: label, "ctf.team_service_id": service}}
+            for key, label, service in [
+                ("expected", run, "1"), ("foreign", "b" * 32, "2"), ("different", run, "8"), ("extra", run, "4"),
+            ]
+        ]
+        report = demo_inventory(self.api, run, registrations=[(1, "expected"), (2, "foreign"), (3, "different"), (4, "")])
+        self.assertEqual(report["services"], {
+            "matched": [1], "missing": [2], "unassigned": [4], "label_mismatch": [3], "unrecorded_containers": 1,
+        })
+        self.assertEqual(report["runs"][run]["running_containers"], 0)
+        self.assertNotIn("foreign", json.dumps(report))
+
+    def test_missing_database_is_not_created_and_malformed_marker_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            folder = Path(temporary)
+            marker = folder / RUN_FILE
+            marker.write_bytes(b"a" * 32 + b"\n")
+            with self.assertRaisesRegex(RuntimeError, "Cannot read"):
+                demo_registrations(folder)
+            self.assertFalse((folder / "demo.sqlite3").exists())
+            marker.write_bytes(b"a" * 32 + b"\nextra")
+            with self.assertRaisesRegex(RuntimeError, "Invalid Docker demo run marker"):
+                demo_registrations(folder)
 
     def test_engine_failure_closes_client_without_printing_partial_results(self):
         self.api.networks.side_effect = DockerException("private")
