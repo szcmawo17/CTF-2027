@@ -10,6 +10,8 @@ from datetime import timedelta
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from docker.errors import APIError
+from requests.exceptions import Timeout
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.test import Client, SimpleTestCase, TransactionTestCase
@@ -20,7 +22,7 @@ from training_service.app import create_app
 from training_service.defense_protocol import proof
 from .checker_http import HTTPChecker, HTTPResult, ProtocolFailure
 from .defense_services import apply_defense
-from .demo_docker import RUN_LABEL, docker_instances, validate_sandbox
+from .demo_docker import DemoCleanupError, RUN_LABEL, _cleanup_run, docker_instances, validate_sandbox
 from .models import CheckerEndpoint, Competition, DefenseAction, PlayerParticipation, ScoreEvent
 from .test_real_checker import HTTPFixtures
 
@@ -201,6 +203,41 @@ class LabDefenseTests(SimpleTestCase):
 
 
 class ContainerPolicyTests(SimpleTestCase):
+    def test_cleanup_continues_after_busy_volume_and_failed_network_listing(self):
+        run = uuid.uuid4().hex
+        names = {f"ctf-demo-{run}-1", f"ctf-demo-{run}-2"}
+        tag = f"ctf-demo-{run}:local"
+        client = Mock()
+        client.containers.list.return_value = []
+        volumes = [Mock(attrs={"Labels": {RUN_LABEL: run}}) for _ in names]
+        for volume, name in zip(volumes, sorted(names)):
+            volume.name = name
+        volumes[0].remove.side_effect = APIError("private engine details")
+        client.volumes.list.return_value = volumes
+        client.networks.list.side_effect = Timeout("private engine details")
+        client.images.list.side_effect = [[Mock(tags=[tag], labels={RUN_LABEL: run})], []]
+        client.api.volumes.return_value = {"Volumes": [{"Labels": {RUN_LABEL: run}}]}
+        client.api.containers.return_value = client.api.networks.return_value = client.api.images.return_value = []
+        with self.assertRaises(DemoCleanupError) as failure:
+            _cleanup_run(client, run, tag, names, set())
+        self.assertIn("volumes=1", str(failure.exception))
+        self.assertIn(f"docker-status --run-id {run}", str(failure.exception))
+        self.assertNotIn("private", str(failure.exception))
+        for volume in volumes:
+            volume.remove.assert_called_once_with()
+        client.images.remove.assert_called_once_with(tag, noprune=True)
+
+    def test_unavailable_final_inventory_never_confirms_cleanup(self):
+        client = Mock()
+        for collection in (client.containers, client.volumes, client.networks, client.images):
+            collection.list.return_value = []
+        client.api.volumes.return_value = {"Volumes": [], "Warnings": ["private"]}
+        output = io.StringIO()
+        run = uuid.uuid4().hex
+        with redirect_stdout(output), self.assertRaisesRegex(DemoCleanupError, "Could not verify cleanup"):
+            _cleanup_run(client, run, f"ctf-demo-{run}:local", set(), set())
+        self.assertEqual(output.getvalue(), "")
+
     def test_partial_launch_cleanup_limits_resources_to_current_run(self):
         run_id = uuid.uuid4()
         run = run_id.hex
@@ -215,15 +252,18 @@ class ContainerPolicyTests(SimpleTestCase):
         stranger.name = "unrelated"
         new = Mock(id="allocated", labels={RUN_LABEL: run})
         new.name = name
-        client.containers.list.side_effect = [[old], [], [old, stranger, new], []]
+        client.containers.list.side_effect = [[old], [], [old, stranger, new]]
+        new.remove.side_effect = Timeout("deletion applied, reply lost")
+        client.api.volumes.return_value = {"Volumes": []}
+        client.api.containers.return_value = client.api.networks.return_value = client.api.images.return_value = []
         volume = Mock(attrs={"Labels": {RUN_LABEL: run}})
         network = Mock(attrs={"Labels": {RUN_LABEL: run}, "Driver": "bridge",
                               "Options": {"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"}})
         volume.name = network.name = name
         client.volumes.create.return_value = volume
         client.networks.create.return_value = network
-        client.volumes.list.side_effect = [[], [volume], []]
-        client.networks.list.side_effect = [[], [network], []]
+        client.volumes.list.side_effect = [[], [volume]]
+        client.networks.list.side_effect = [[], [network]]
         image = Mock(id="local-build", tags=[tag], labels={RUN_LABEL: run})
         client.images.list.side_effect = [[], [image], []]
         client.containers.create.side_effect = RuntimeError("reply lost")

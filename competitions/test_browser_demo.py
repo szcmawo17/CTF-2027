@@ -5,6 +5,7 @@ import json
 import os
 import queue
 import re
+import secrets
 import socket
 import sqlite3
 import subprocess
@@ -12,8 +13,10 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from contextlib import closing, contextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from unittest import skipUnless
 from urllib.parse import urljoin, urlsplit
 
@@ -233,6 +236,37 @@ class LiveBrowserScenario:
 
 @skipUnless(os.environ.get("CTF_RUN_DOCKER_INTEGRATION") == "1", "Requires opt-in for disposable Docker resources")
 class DockerBrowserTests(LiveBrowserScenario, SimpleTestCase):
+    def test_busy_volume_leaves_only_the_protected_instance(self):
+        import docker
+        from .demo_docker import DemoCleanupError, _cleanup_run, docker_instances
+        from .demo_inventory import LOCAL_ENGINE, RUN_LABEL, demo_inventory
+
+        with closing(docker.DockerClient(base_url=LOCAL_ENGINE, timeout=30)) as client:
+            with docker_instances() as launch:
+                # Both instances belong to this temporary fixture. Keep one
+                # container during the first pass so Docker refuses its busy volume.
+                containers = []
+                for pk in (1, 2):
+                    service = SimpleNamespace(pk=pk, service=SimpleNamespace(runtime="training_http"))
+                    endpoint = SimpleNamespace(team_service_id=pk, instance_id=uuid.uuid4())
+                    identity, _ = launch(service, endpoint, secrets.token_hex(32))
+                    containers.append(client.containers.get(identity))
+                protected = containers[0]
+                run = protected.labels[RUN_LABEL]
+                tag = f"ctf-demo-{run}:local"
+                names = {container.name for container in containers}
+                with self.assertRaises(docker.errors.APIError) as busy:
+                    client.volumes.get(protected.name).remove()
+                self.assertEqual(busy.exception.status_code, 409)
+                with self.assertRaisesRegex(DemoCleanupError, "volumes=1"):
+                    _cleanup_run(client, run, tag, names, {protected.id})
+                counts = demo_inventory(client.api, run)["runs"][run]
+                for kind in ("running_containers", "containers", "volumes", "networks"):
+                    self.assertEqual(counts[kind], 1, kind)
+                protected.reload()
+                self.assertEqual(protected.status, "running")
+            self.assertEqual(demo_inventory(client.api, run)["runs"], {})
+
     def test_scheduled_rounds_finish_on_deadlines(self):
         self.exercise_schedule("--docker")
 

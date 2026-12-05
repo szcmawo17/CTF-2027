@@ -13,10 +13,12 @@ from pathlib import Path
 def demo_instances(directory, *, use_docker):
     if use_docker:
         import docker
-        from competitions.demo_docker import docker_instances
+        from competitions.demo_docker import DemoCleanupError, docker_instances
         try:
             with docker_instances() as launch:
                 yield launch
+        except DemoCleanupError as error:
+            raise SystemExit(str(error)) from None
         except docker.errors.DockerException as error:
             raise SystemExit(f"Local Docker operation failed ({type(error).__name__}). "
                              "Check Docker Desktop and the reported demo-run.") from None
