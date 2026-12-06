@@ -5,6 +5,19 @@
 {% block content %}
 <header class="page-head"><h1>Личный кабинет</h1>
 <p>Имя пользователя: {{ user.username }}</p></header>
+<section class="panel"><div class="section-title"><h2>Мои соревнования</h2>
+<a href="{% url 'competition_list' %}">Все соревнования</a></div>
+<ul class="ledger">{% for entry in games %}
+<li><span class="badge {{ entry.competition.status }}">{{ entry.competition.get_status_display }}</span>
+<h3><a href="{% url 'competition_detail' entry.competition_id %}">{{ entry.competition.name }}</a></h3>
+<p>{{ entry.participation.team.name }} · {{ entry.get_role_display }}</p>
+{% if entry.competition.status == "running" %}
+<p>{% if entry.round_number %}Раунд {{ entry.round_number }} · {% if entry.round_state == "checking" %}идут проверки{% elif entry.round_state == "finished" %}завершён{% else %}открыт{% endif %}{% else %}Ожидание первого раунда{% endif %}</p>
+<div class="actions"><a class="button" href="{% url 'game_detail' entry.competition_id %}">Войти в игру</a>
+<a href="{% url 'game_scoreboard' entry.competition_id %}">Таблица очков</a></div>
+{% elif entry.competition.status == "finished" %}<a href="{% url 'game_scoreboard' entry.competition_id %}">Итоговый рейтинг</a>
+{% else %}<a href="{% url 'competition_detail' entry.competition_id %}">Открыть состав команд</a>{% endif %}</li>
+{% empty %}<li>У вас пока нет соревнований. Выберите соревнование с открытой регистрацией. Команду регистрирует капитан.</li>{% endfor %}</ul></section>
 <div class="split"><section class="panel"><h2>Контактные данные</h2>
 <form class="fields" method="post">
     {% csrf_token %}
