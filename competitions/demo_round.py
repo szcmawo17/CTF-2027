@@ -82,6 +82,24 @@ def verify_private_storage(instances):
         verify(checker.get_flag(service_id, probe_id, digest).value == "OK", "Instance storage mismatch")
 
 
+def provision_demo_service(service, launch):
+    """Provision one real HTTP instance with this disposable run's launcher."""
+    endpoint = _prepare(service)
+    token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
+    identity, port = launch(service, endpoint, token)
+    checker = HTTPChecker(port, endpoint.instance_id, token, None)
+    deadline = time.monotonic() + 15
+    while True:
+        try:
+            verify(checker.check_service(service.pk).value == "OK", "Initial health check failed")
+            break
+        except ProtocolFailure as exc:
+            if exc.code not in ("unreachable", "transport", "timeout") or time.monotonic() >= deadline:
+                raise RuntimeError("Training instance did not become ready") from None
+            time.sleep(0.1)
+    _record(service, endpoint, identity, port)
+
+
 def prepare_competition(launch, description, *, output):
     database = connection.settings_dict["NAME"]
     test_database = str(database).startswith("file:memorydb_") or database == ":memory:"
@@ -103,20 +121,7 @@ def prepare_competition(launch, description, *, output):
     def provision(current):
         create_team_services(current)
         for service in TeamService.objects.filter(participation__competition=current).select_related("service"):
-            endpoint = _prepare(service)
-            token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
-            identity, port = launch(service, endpoint, token)
-            checker = HTTPChecker(port, endpoint.instance_id, token, None)
-            deadline = time.monotonic() + 15
-            while True:
-                try:
-                    verify(checker.check_service(service.pk).value == "OK", "Initial health check failed")
-                    break
-                except ProtocolFailure as exc:
-                    if exc.code not in ("unreachable", "transport", "timeout") or time.monotonic() >= deadline:
-                        raise RuntimeError("Training instance did not become ready") from None
-                    time.sleep(0.1)
-            _record(service, endpoint, identity, port)
+            provision_demo_service(service, launch)
 
     competition = start_competition(competition, organizer, deploy=provision)
     verify(competition.roster_frozen_at and competition.players.filter(role="captain").count() == 2,

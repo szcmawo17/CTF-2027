@@ -6,7 +6,7 @@ from django.utils import timezone
 
 from .models import Competition, CompetitionLaunchAttempt, TeamService
 from .mutation import serialized_mutation
-from .roster_services import sync_participation_roster, validate_start_rosters
+from .roster_services import round_setup_issue, sync_participation_roster, validate_start_rosters
 
 from .infrastructure import (
     deploy_team_service,
@@ -95,6 +95,28 @@ def require_organizer(actor):
         raise PermissionDenied("Требуется право организатора на изменение соревнований.")
 
 
+def setup_editable(competition):
+    return (competition.status in ("draft", "registration") and competition.launch_state == "idle"
+            and competition.roster_frozen_at is None)
+
+
+@serialized_mutation
+def save_competition_setup(actor, *, competition_id, name, description, services):
+    require_organizer(actor)
+    if competition_id is None:
+        if not actor.has_perm("competitions.add_competition"):
+            raise PermissionDenied("Требуется право на создание соревнований.")
+        current = Competition.objects.create(name=name, description=description)
+    else:
+        current = Competition.objects.get(pk=competition_id)
+        if not setup_editable(current):
+            raise ValidationError("Настройки закрыты после фиксации состава.")
+        current.name, current.description = name, description
+        current.save(update_fields=["name", "description"])
+    current.services.set(services)
+    return current
+
+
 @serialized_mutation
 def open_registration(competition, actor):
     require_organizer(actor)
@@ -110,7 +132,7 @@ def open_registration(competition, actor):
 
 
 @serialized_mutation(durable=True)
-def _prepare_start(competition, actor):
+def _prepare_start(competition, actor, *, for_rounds=False):
     require_organizer(actor)
     current = Competition.objects.get(pk=competition.pk)
     if current.status != "registration":
@@ -121,6 +143,11 @@ def _prepare_start(competition, actor):
         raise ValidationError(
             "Запуск уже выполняется или требует проверки. Откройте диагностику в Admin."
         )
+
+    if for_rounds:
+        issue = round_setup_issue(current, current.participations.filter(is_active=True).count(), current.services.count())
+        if issue:
+            raise ValidationError(issue)
 
     attempt = CompetitionLaunchAttempt.objects.create(
         competition=current, initiated_by=actor,
@@ -191,10 +218,14 @@ def _mark_launch_uncertain(competition, attempt_id):
     current.save(update_fields=["launch_state"])
 
 
-def start_competition(competition, actor=None, *, deploy=None):
-    """Commit attempt + frozen roster before Docker; never claim DB/Docker atomicity."""
+def start_competition(competition, actor=None, *, deploy=None, for_rounds=False):
+    """Commit the attempt and frozen roster before provisioning.
+
+    The web tournament checks round prerequisites first. Infrastructure-only
+    launches from Admin retain their existing single-team support.
+    """
     require_organizer(actor)
-    current, attempt, ready = _prepare_start(competition, actor)
+    current, attempt, ready = _prepare_start(competition, actor, for_rounds=for_rounds)
     if not ready:
         raise ValidationError(attempt.message)
     try:

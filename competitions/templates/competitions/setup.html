@@ -1,0 +1,20 @@
+{% extends "base.html" %}
+{% block title %}{% if competition %}Настройки соревнования{% else %}Новое соревнование{% endif %} — CTF Platform{% endblock %}
+{% block content %}
+{% if competition %}<a class="back" href="{% url 'organizer_overview' competition.pk %}">← Обзор соревнования</a>
+{% else %}<a class="back" href="{% url 'manage_competitions' %}">← Управление соревнованиями</a>{% endif %}
+<section class="panel form-page">
+    <h1>{% if competition %}Настройки соревнования{% else %}Новое соревнование{% endif %}</h1>
+    {% if not competition %}<p>Соревнование появится в публичном каталоге после открытия регистрации.</p>{% endif %}
+    <form class="fields competition-setup" method="post">
+        {% csrf_token %}
+        {{ form.as_div }}
+        {% if not form.fields.services.queryset.exists %}
+        <p>В каталоге пока нет сервисов.
+            {% if perms.competitions.add_service %}<a href="{% url 'admin:competitions_service_add' %}">Добавить сервис в каталог</a>.
+            {% else %}Попросите администратора платформы добавить сервис перед запуском.{% endif %}</p>
+        {% endif %}
+        <button type="submit">{% if competition %}Сохранить настройки{% else %}Создать черновик{% endif %}</button>
+    </form>
+</section>
+{% endblock %}

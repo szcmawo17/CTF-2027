@@ -23,7 +23,7 @@ def competition_list(request):
     return render(
         request,
         "competitions/list.html",
-        {"competitions": competitions},
+        {"competitions": competitions, "organizer": is_organizer(request.user)},
     )
 
 

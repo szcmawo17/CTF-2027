@@ -96,6 +96,11 @@ button:hover,.button:hover { background: #a0f4e9; color: #0b2424; }
 label { display: block; font-weight: 600; }
 .fields { display: grid; gap: 1.15rem; }
 .fields > button { justify-self: start; }
+.competition-setup fieldset { min-width: 0; margin: 0; padding: 0; border: 0; }
+.competition-setup legend { font-weight: 600; }
+.competition-setup input[type="checkbox"] { display: inline-block; width: auto; margin: 0 .4rem 0 0; accent-color: var(--accent); }
+.panel .management-filter { margin: 0 0 1.15rem; }
+.management-filter select { width: auto; max-width: 100%; margin: 0; }
 .fields .helptext { margin-block: .3rem; }
 .fields .helptext ul { padding-inline-start: 1.35rem; margin-block: .3rem; }
 .fields .errorlist { margin: .4rem 0; padding-inline-start: 1.8rem; }

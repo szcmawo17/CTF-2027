@@ -3,6 +3,7 @@
 {% block title %}Обзор организатора — {{ competition.name }}{% endblock %}
 {% block extra_css %}<link rel="stylesheet" href="{% static 'competitions/dashboard.css' %}">{% endblock %}
 {% block content %}
+<a class="back" href="{% url 'manage_competitions' %}">← Управление соревнованиями</a>
 <header class="page-head">
   <div class="organizer-summary">
     <div>
@@ -30,7 +31,7 @@
     </section>
   </div>
   <div class="actions">
-    <a class="button" href="{% url 'game_detail' competition.pk %}">Управление раундом</a>
+    {% if competition.status == "running" %}<a class="button" href="{% url 'game_detail' competition.pk %}">Управление раундом</a>{% endif %}
     <a class="button quiet" href="{% url 'organizer_report' competition.pk %}">Отчёт о соревновании</a>
     {% if competition.status != "draft" or perms.competitions.view_competition %}
       <a href="{% url 'game_scoreboard' competition.pk %}">Таблица очков</a>
@@ -38,6 +39,8 @@
     {% endif %}
   </div>
 </header>
+
+{% include 'competitions/lifecycle_controls.html' %}
 
 <section class="panel">
   <div class="section-title"><h2>Очередь HTTP-проверок{% if game_round %} · раунд {{ game_round.number }}{% endif %}</h2></div>

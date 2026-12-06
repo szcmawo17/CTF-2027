@@ -5,6 +5,7 @@
     <div><p class="kicker">Attack / Defense CTF</p><h1>Соревнования</h1><p class="intro">Выберите соревнование, чтобы посмотреть состав команд, ход игры и результаты.</p></div>
     <div class="field" aria-hidden="true"><i class="plane lower"></i><i class="plane"></i><i class="standard"></i></div>
 </header>
+{% if organizer %}<p><a class="button quiet" href="{% url 'manage_competitions' %}">Управление соревнованиями</a></p>{% endif %}
 <div class="section-title"><h2>Все соревнования</h2><span class="count">{{ competitions|length }}</span></div>
 <div class="cards">
 {% for competition in competitions %}

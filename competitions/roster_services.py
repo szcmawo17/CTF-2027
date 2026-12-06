@@ -3,6 +3,19 @@ from django.core.exceptions import ValidationError
 from .models import CompetitionParticipation, PlayerParticipation, TeamMembership
 
 
+def round_setup_issue(competition, team_count, service_count):
+    """Conditions that can be checked before deploying any team instances."""
+    if not competition.roster_verified:
+        return "Для игрового раунда нужен подтверждённый состав команд."
+    if team_count < 2:
+        return "Для игрового раунда нужны минимум две команды."
+    if not service_count:
+        return "Выберите хотя бы один сервис команд."
+    if team_count * service_count > 256:
+        return "В одном раунде поддерживается до 256 экземпляров сервисов."
+    return ""
+
+
 def team_roster_locked(team):
     participations = team.participations.filter(is_active=True).exclude(
         competition__status="finished"

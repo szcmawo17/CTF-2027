@@ -1,0 +1,35 @@
+{% extends "base.html" %}
+{% block title %}Управление соревнованиями — CTF Platform{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'competition_list' %}">← Каталог соревнований</a>
+<header class="page-head">
+    <h1>Управление соревнованиями</h1>
+    {% if perms.competitions.add_competition %}<a class="button" href="{% url 'competition_create' %}">Создать соревнование</a>{% endif %}
+</header>
+<section class="panel">
+    <form class="actions management-filter" method="get">
+        <label for="status">Статус соревнования</label>
+        <select id="status" name="status">
+            <option value="">Все статусы</option>
+            {% for value, label in statuses %}<option value="{{ value }}"{% if selected_status == value %} selected{% endif %}>{{ label }}</option>{% endfor %}
+        </select>
+        <button class="quiet" type="submit">Показать</button>
+    </form>
+    <ul class="ledger">
+        {% for event in page %}
+        <li>
+            <span class="badge {{ event.status }}">{{ event.get_status_display }}</span>
+            <h2><a href="{% url 'organizer_overview' event.pk %}">{{ event.name }}</a></h2>
+            <p>Команд в соревновании — {{ event.team_count }}</p>
+        </li>
+        {% empty %}<li class="empty">{% if selected_status %}Соревнований с выбранным статусом пока нет.{% else %}Здесь появятся созданные соревнования.{% endif %}</li>{% endfor %}
+    </ul>
+    {% if page.has_other_pages %}
+    <nav aria-label="Страницы списка соревнований">
+        {% if page.has_previous %}<a href="?status={{ selected_status }}&amp;page={{ page.previous_page_number }}">← Назад</a>{% endif %}
+        <span>Страница {{ page.number }} из {{ page.paginator.num_pages }}</span>
+        {% if page.has_next %}<a href="?status={{ selected_status }}&amp;page={{ page.next_page_number }}">Далее →</a>{% endif %}
+    </nav>
+    {% endif %}
+</section>
+{% endblock %}

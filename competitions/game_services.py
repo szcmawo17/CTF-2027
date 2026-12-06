@@ -16,6 +16,7 @@ from .models import (
     ScoreEvent, SubmissionWindow, TeamService,
 )
 from .mutation import serialized_mutation
+from .roster_services import round_setup_issue
 from .services import require_organizer
 
 SUBMISSION_LIMIT = 30  # Per team per 60 seconds, shared by all its players.
@@ -47,7 +48,7 @@ def open_round(competition, actor, *, number, duration=300, backend="mock"):
     require_running(current)
     if backend not in ("mock", "http"):
         raise ValidationError("Неизвестный checker backend.")
-    if not current.roster_frozen_at or not current.roster_verified:
+    if not current.roster_frozen_at:
         raise ValidationError("Для игры нужен подтверждённый зафиксированный состав.")
     if type(number) is not int or type(duration) is not int or not 30 <= duration <= 3600:
         raise ValidationError("Длительность раунда: от 30 до 3600 секунд; номер должен быть целым.")
@@ -55,20 +56,19 @@ def open_round(competition, actor, *, number, duration=300, backend="mock"):
     if number != last + 1 or current.rounds.exclude(state="finished").exists():
         raise ValidationError("Раунд уже открыт или номер устарел. Обновите страницу.")
     participations = list(current.participations.filter(is_active=True).prefetch_related("players"))
-    if len(participations) < 2:
-        raise ValidationError("Для игрового раунда нужны минимум две команды.")
+    service_ids = set(current.services.values_list("pk", flat=True))
+    issue = round_setup_issue(current, len(participations), len(service_ids))
+    if issue:
+        raise ValidationError(issue)
     for participation in participations:
         players = list(participation.players.all())
         if (not players or sum(p.role == "captain" for p in players) != 1
                 or any(p.competition_id != current.pk for p in players)):
             raise ValidationError("Зафиксированный состав команд неполон или противоречив.")
-    service_ids = set(current.services.values_list("pk", flat=True))
     services = list(TeamService.objects.filter(participation__in=participations))
     expected = {(p.pk, s) for p in participations for s in service_ids}
     if not expected or {(s.participation_id, s.service_id) for s in services} != expected:
         raise ValidationError("Набор сервисов команд не соответствует соревнованию.")
-    if len(services) > 256:
-        raise ValidationError("Локальный mock-движок допускает до 256 сервисов команд в раунде.")
     now = timezone.now()
     game_round = Round.objects.create(
         competition=current, number=number, started_at=now,

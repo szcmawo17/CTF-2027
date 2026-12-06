@@ -1,0 +1,44 @@
+<section class="panel" aria-labelledby="lifecycle-heading">
+    {% if setup_editable %}
+        <div class="section-title"><h2 id="lifecycle-heading">{% if competition.status == "draft" %}Подготовка соревнования{% else %}Регистрация команд{% endif %}</h2>
+            <a href="{% url 'competition_setup' competition.pk %}">Изменить настройки</a>
+        </div>
+        {% if selected_services %}
+            <p class="label">Сервисы для каждой команды</p>
+            <ul class="chips">{% for name in selected_services %}<li>{{ name }}</li>{% endfor %}</ul>
+        {% else %}<p>Сервисы команд ещё не выбраны.</p>{% endif %}
+        {% if competition.status == "draft" %}
+            <p>Откройте регистрацию, чтобы соревнование появилось в каталоге и капитаны смогли заявить команды.</p>
+            <form method="post" action="{% url 'competition_transition' competition.pk 'register' %}">
+                {% csrf_token %}<button type="submit">Открыть регистрацию</button>
+            </form>
+        {% else %}
+            <p><a href="{% url 'competition_detail' competition.pk %}">Страница регистрации и состав команд</a></p>
+            {% if start_issue %}<p>{{ start_issue }}</p>
+            {% else %}
+                <p>Запуск закроет регистрацию, зафиксирует составы и развернёт выбранные сервисы для команд.</p>
+                <form method="post" action="{% url 'competition_transition' competition.pk 'start' %}">
+                    {% csrf_token %}<button type="submit">Запустить соревнование</button>
+                </form>
+            {% endif %}
+        {% endif %}
+    {% elif competition.status == "running" %}
+        <h2 id="lifecycle-heading">Завершение соревнования</h2>
+        {% if game_round.state == "open" %}<p>Сначала завершите раунд {{ game_round.number }} на игровом экране.</p>
+        {% elif game_round.state == "checking" %}<p>Дождитесь итоговых проверок раунда {{ game_round.number }} и обновите обзор.</p>
+        {% else %}
+            <details><summary>Опубликовать итоговый рейтинг</summary>
+                <p>После завершения открытие раундов и приём флагов закроются. Запущенные контейнеры продолжат работу.</p>
+                <form method="post" action="{% url 'competition_transition' competition.pk 'finish' %}">
+                    {% csrf_token %}<button type="submit">Завершить соревнование</button>
+                </form>
+            </details>
+        {% endif %}
+    {% elif competition.status == "finished" %}
+        <h2 id="lifecycle-heading">Соревнование завершено</h2>
+        <a href="{% url 'game_scoreboard' competition.pk %}">Открыть итоговый рейтинг</a>
+    {% else %}
+        <h2 id="lifecycle-heading">{{ competition.get_launch_state_display }}</h2>
+        <a href="{% url 'admin:competitions_launch_diagnostics' competition.pk %}">Посмотреть состояние запуска</a>
+    {% endif %}
+</section>

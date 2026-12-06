@@ -8,6 +8,8 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .models import CheckerJob, CheckerRun, ScoreEvent, TeamService
+from .roster_services import round_setup_issue
+from .services import setup_editable
 from .standings import ranked_scoreboard
 
 
@@ -65,6 +67,8 @@ def recent_events(competition, limit=20):
 
 def competition_overview(competition):
     game_round = competition.rounds.first()
+    team_count = competition.participations.filter(is_active=True).count()
+    selected_services = list(competition.services.order_by("name", "pk").values_list("name", flat=True))
     services = TeamService.objects.filter(participation__competition=competition).values(
         "pk", "participation__team__name", "service__name", "status",
     ).order_by("participation__team__name", "service__name", "pk")
@@ -90,8 +94,10 @@ def competition_overview(competition):
         job["state_label"] = JOB_STATES[job["state"]]
     return {
         "competition": competition, "game_round": game_round, "service_rows": service_rows,
-        "team_count": competition.participations.filter(is_active=True).count(),
-        "service_count": competition.services.count(), "queue": queue, "queue_total": sum(queue.values()),
+        "team_count": team_count, "service_count": len(selected_services), "selected_services": selected_services,
+        "setup_editable": setup_editable(competition),
+        "start_issue": round_setup_issue(competition, team_count, len(selected_services)),
+        "queue": queue, "queue_total": sum(queue.values()),
         "jobs": log, "events": recent_events(competition),
     }
 

@@ -1,9 +1,14 @@
 from django.urls import path
 
-from . import game_views, report_views, views
+from . import game_views, organizer_views, report_views, views
 
 
 urlpatterns = [
+    path("manage/", organizer_views.manage_competitions, name="manage_competitions"),
+    path("manage/new/", organizer_views.competition_setup, name="competition_create"),
+    path("<int:competition_id>/organizer/setup/", organizer_views.competition_setup, name="competition_setup"),
+    path("<int:competition_id>/organizer/actions/<slug:operation>/", organizer_views.competition_transition,
+         name="competition_transition"),
     path("<int:competition_id>/organizer/", game_views.organizer_overview, name="organizer_overview"),
     path("<int:competition_id>/organizer/report/", report_views.organizer_report, name="organizer_report"),
     path("<int:competition_id>/organizer/results.csv", report_views.organizer_scores_csv, name="organizer_scores_csv"),
