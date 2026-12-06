@@ -8,7 +8,7 @@ from pathlib import Path
 import docker
 from requests.exceptions import RequestException
 
-from .demo_inventory import LOCAL_ENGINE, RUN_FILE, RUN_LABEL, demo_inventory
+from .demo_inventory import LOCAL_ENGINE, RUN_FILE, RUN_LABEL, demo_instance_name, demo_inventory
 from .training_infrastructure import _validated_port, container_options
 
 
@@ -123,7 +123,7 @@ def docker_instances(directory=None):
                 raise RuntimeError("Unexpected build result")
 
             def launch(service, endpoint, token):
-                name = f"{prefix}-{service.pk}"
+                name = demo_instance_name(run, service.pk)
                 names.add(name)
                 network = client.networks.create(name, driver="bridge", labels=labels, check_duplicate=True,
                     options={"com.docker.network.bridge.host_binding_ipv4": "127.0.0.1"})

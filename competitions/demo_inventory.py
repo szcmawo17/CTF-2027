@@ -14,6 +14,10 @@ RUN_FILE = "docker-run.id"
 LOCAL_ENGINE = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
 
 
+def demo_instance_name(run, service_id):
+    return f"ctf-demo-{run}-{service_id}"
+
+
 def demo_registrations(directory):
     """Read the demo's run marker and recorded container IDs without starting Django."""
     directory = Path(directory).resolve()
@@ -49,6 +53,25 @@ def compare_registrations(rows, containers, run):
     return result
 
 
+def deployment_inventory(rows, resources, run):
+    kinds = ("networks", "volumes", "containers")
+    by_name = {demo_instance_name(run, pk): {"team_service_id": pk, **dict.fromkeys(kinds, 0)}
+               for pk, _ in rows}
+    unattributed = dict.fromkeys(kinds, 0)
+    for kind in kinds:
+        for item in resources[kind]:
+            labels = item.get("Labels") or {}
+            if labels.get(RUN_LABEL) != run:
+                continue
+            name = item.get("Name")
+            if kind == "containers":
+                name = demo_instance_name(run, labels.get("ctf.team_service_id"))
+                if f"/{name}" not in (item.get("Names") or []):
+                    name = None
+            by_name.get(name, unattributed)[kind] += 1
+    return {"instances": list(by_name.values()), "unattributed": unattributed}
+
+
 def demo_inventory(api, run_id=None, *, registrations=None):
     """Count list summaries without inspecting individual objects or their contents."""
     selector = {"label": f"{RUN_LABEL}={run_id}" if run_id else RUN_LABEL}
@@ -82,6 +105,7 @@ def demo_inventory(api, run_id=None, *, registrations=None):
     if registrations is not None:
         report["run_id"] = run_id
         report["services"] = compare_registrations(registrations, resources["containers"], run_id)
+        report["deployment"] = deployment_inventory(registrations, resources, run_id)
     return report
 
 

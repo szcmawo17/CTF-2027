@@ -82,7 +82,8 @@ def main():
                 return
             if mode == "verify-docker":
                 os.environ["CTF_RUN_DOCKER_INTEGRATION"] = "1"
-                call_command("test", "competitions.test_browser_demo.DockerBrowserTests", interactive=False)
+                call_command("test", "competitions.test_browser_demo.DockerBrowserTests",
+                             "competitions.test_deployment_inventory.DeploymentInventoryTests", interactive=False)
                 return
             from competitions.demo_round import play, start_live
             call_command("init_checker_key", str(directory / "checker.key"))

@@ -64,6 +64,26 @@ class InventoryTests(SimpleTestCase):
         self.assertEqual(report["runs"][run]["running_containers"], 0)
         self.assertNotIn("foreign", json.dumps(report))
 
+    def test_deployment_requires_run_label_and_exact_instance_name(self):
+        run = "a" * 32
+        name = f"ctf-demo-{run}-2"
+        labels = {RUN_LABEL: run}
+        self.api.networks.return_value = [{"Name": name, "Labels": labels}, {"Name": name, "Labels": labels},
+                                          {"Name": name, "Labels": {RUN_LABEL: "b" * 32}}]
+        self.api.volumes.return_value = {"Volumes": [{"Name": name, "Labels": labels},
+                                                     {"Name": name + "0", "Labels": labels}]}
+        self.api.containers.return_value = [
+            {"Id": service, "State": "created", "Names": [f"/{name}"], "Labels": {**labels, "ctf.team_service_id": service}}
+            for service in ("2", "1")
+        ]
+        report = demo_inventory(self.api, run, registrations=[(1, ""), (2, "")])
+        self.assertEqual(report["deployment"], {
+            "instances": [{"team_service_id": 1, "networks": 0, "volumes": 0, "containers": 0},
+                          {"team_service_id": 2, "networks": 2, "volumes": 1, "containers": 1}],
+            "unattributed": {"networks": 0, "volumes": 1, "containers": 1},
+        })
+        self.assertEqual(report["services"]["unrecorded_containers"], 2)
+
     def test_missing_database_is_not_created_and_malformed_marker_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
             folder = Path(temporary)
