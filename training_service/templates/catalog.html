@@ -1,0 +1,29 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ title }} · Catalog</title>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f6f3eb;color:#21392f;font:1rem/1.55 system-ui,sans-serif}
+main{max-width:54rem;margin:auto;padding:2rem 5%}header{border-bottom:2px solid #396045;padding-bottom:.6rem}
+a{color:#215b44}h1{line-height:1.15}input,button{font:inherit;padding:.45rem;max-width:100%}
+button{background:#25543b;color:white;border:0;border-radius:.25rem;padding:.5rem 1rem;cursor:pointer}
+ul{list-style:none;padding:0}li{display:flex;align-items:center;gap:1rem;border-bottom:1px solid #aeb9aa;padding:.85rem 0}
+.scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:#fff}td,th{padding:.75rem;text-align:left;border-bottom:1px solid #ccc}
+</style>
+<main><header><a href="{{ url_for('storefront.index') }}">Catalog</a></header><h1>{{ title }}</h1>
+{% if query is defined %}
+<form action="{{ url_for('storefront.index') }}"><label>Название товара <input type="search" name="q" maxlength="80" value="{{ query }}"></label> <button>Найти</button></form>
+{% endif %}
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}
+{% if names is defined %}
+{% if names %}<form action="{{ url_for('storefront.compare') }}">
+<ul>{% for name in names %}<li>{% if names|length > 1 %}<input type="checkbox" name="name" value="{{ name }}" aria-label="Сравнить {{ name }}">{% endif %}<a href="{{ url_for('storefront.product', name=name) }}">{{ name }}</a></li>{% endfor %}</ul>
+{% if names|length > 1 %}<p>Отметьте два или три товара для сравнения.</p><button>Сравнить</button>{% endif %}
+</form>{% else %}<p>Товары не найдены.</p>{% endif %}
+{% endif %}
+{% if rows %}<div class="scroll"><table>
+<thead><tr><th scope="col">Характеристика</th>{% for name, spec in rows %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
+<tbody>{% for label in ('Категория', 'Описание', 'Формат', 'Вес') %}{% set i=loop.index0 %}
+<tr><th scope="row">{{ label }}</th>{% for name, spec in rows %}<td>{{ spec[i] if spec else 'Нет данных' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>{% endif %}
+{% if query is undefined or query %}<p><a href="{{ url_for('storefront.index') }}">Все товары</a></p>{% endif %}
+</main></html>

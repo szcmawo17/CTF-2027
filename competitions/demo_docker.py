@@ -44,7 +44,8 @@ def build_image(client, run, tag):
     source = Path(__file__).resolve().parents[1] / "training_service"
     with io.BytesIO() as context:
         with tarfile.open(fileobj=context, mode="w") as archive:
-            for name in ("Dockerfile", "requirements.txt", "__init__.py", "app.py", "defense_protocol.py"):
+            for name in ("Dockerfile", "requirements.txt", "__init__.py", "app.py", "defense_protocol.py",
+                         "storefront.py", "templates/catalog.html"):
                 archive.add(source / name, arcname=name, recursive=False)
         context.seek(0)
         image, _ = client.images.build(fileobj=context, custom_context=True, tag=tag, labels={RUN_LABEL: run},

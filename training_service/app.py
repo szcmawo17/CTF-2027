@@ -164,6 +164,9 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             row = db.execute("SELECT value FROM notes WHERE id=? AND expires_at > ?", (record_id, time.time())).fetchone()
         return (jsonify(value=row[0]), 200) if row else (jsonify(error="missing"), 404)
 
+    if runtime == "catalog_http":
+        from training_service.storefront import storefront
+        app.register_blueprint(storefront(path, catalog_search))
     return app
 
 
