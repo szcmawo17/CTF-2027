@@ -14,7 +14,7 @@ from .models import CheckerJob, FlagMaterial
 def execute_claim(claim):
     if connection.in_atomic_block:
         raise RuntimeError("HTTP checker cannot run inside a database transaction")
-    job = CheckerJob.objects.select_related("endpoint", "flag__round", "flag__team_service").get(pk=claim.job_id)
+    job = CheckerJob.objects.select_related("endpoint", "flag__round", "flag__team_service__service").get(pk=claim.job_id)
     if job.state != "running" or job.lease != claim.lease or job.lease_until <= timezone.now():
         return HTTPResult("ERROR", "expired")
     endpoint, service = job.endpoint, job.flag.team_service
@@ -24,7 +24,7 @@ def execute_claim(claim):
         return HTTPResult("ERROR", "endpoint")
     try:
         token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
-        payload = {"port": job.port, "instance": str(job.instance_id), "token": token,
+        payload = {"port": job.port, "instance": str(job.instance_id), "token": token, "runtime": service.service.runtime,
                    "expires_at": job.flag.round.expires_at.timestamp(), "operation": job.operation,
                    "flag": job.flag_id, "team_service": service.pk, "digest": job.flag.digest}
         if job.operation == "put_flag":

@@ -91,7 +91,7 @@ def provision_demo_service(service, launch):
     deadline = time.monotonic() + 15
     while True:
         try:
-            verify(checker.check_service(service.pk).value == "OK", "Initial health check failed")
+            verify(checker.check_service(service.pk, service.service.runtime).value == "OK", "Initial public check failed")
             break
         except ProtocolFailure as exc:
             if exc.code not in ("unreachable", "transport", "timeout") or time.monotonic() >= deadline:

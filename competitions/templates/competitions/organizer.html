@@ -78,7 +78,7 @@
         <tr><td>{{ job.created_at|date:"H:i:s" }}</td><td>{{ job.finished_at|date:"H:i:s"|default:"—" }}</td>
           <th scope="row">{{ job.flag__team_service__participation__team__name }}</th><td>{{ job.flag__team_service__service__name }}</td>
           <td>{{ job.operation_label }}</td><td><span class="badge job-{{ job.state }}">{{ job.state_label }}</span></td>
-          <td>{% if job.result %}<span class="badge {{ job.result }}">{{ job.result }}</span>{% else %}Не проверено{% endif %}</td></tr>
+          <td>{% if job.result %}<span class="badge {{ job.result }}">{{ job.result }}</span>{% if job.reason %} · {{ job.reason }}{% endif %}{% else %}Не проверено{% endif %}</td></tr>
       {% empty %}<tr><td class="empty" colspan="7">HTTP-заданий пока нет.</td></tr>{% endfor %}</tbody>
     </table>
   </div>

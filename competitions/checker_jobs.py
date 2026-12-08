@@ -15,7 +15,7 @@ from .mutation import serialized_mutation
 LEASE_SECONDS = 20
 CHECK_GRACE_SECONDS = 60
 TERMINAL = ("done", "expired")
-SAFE_CODES = {"", "unreachable", "response", "authentication", "identity", "timeout", "transport", "checker", "worker_exit", "endpoint", "secret", "expired", "lease_exhausted", "put_failed"}
+SAFE_CODES = {"public_list", "public_detail", "", "unreachable", "response", "authentication", "identity", "timeout", "transport", "checker", "worker_exit", "endpoint", "secret", "expired", "lease_exhausted", "put_failed"}
 
 
 def _new_job(flag, endpoint, operation, deadline):

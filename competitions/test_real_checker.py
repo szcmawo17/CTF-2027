@@ -60,6 +60,27 @@ class HTTPFixtures(GameFixtures):
 
 
 class CheckerJobTests(HTTPFixtures, TransactionTestCase):
+    def test_connection_refusal_and_checker_fault_keep_defense_and_award_no_availability(self):
+        game = self.open_http()
+        self.drain()
+        finish_round(game, self.organizer)
+        failures = iter((ConnectionRefusedError(), RuntimeError("private diagnostic")))
+        while claim := claim_job():
+            if CheckerJob.objects.get(pk=claim.job_id).operation == "check_service":
+                with (
+                    patch("competitions.checker_worker.bounded_http", side_effect=perform_http),
+                    patch("competitions.checker_http.http.client.HTTPConnection") as factory,
+                ):
+                    factory.return_value.request.side_effect = next(failures)
+                    result = execute_claim(claim)
+            else:
+                result = HTTPResult("OK")
+            self.assertTrue(record_result(claim, result))
+            self.assertFalse(record_result(claim, result))
+        jobs = CheckerJob.objects.filter(flag__round=game, operation="check_service")
+        self.assertCountEqual(jobs.values_list("result", "error_code"), [("DOWN", "unreachable"), ("ERROR", "checker")])
+        self.assertEqual([row["total"] for row in scoreboard(self.competition)], [10, 10])
+        self.assertTrue(audit_scores(self.competition)["ok"])
     def test_last_result_and_scores_roll_back_together_on_storage_failure(self):
         game_round = self.open_http()
         self.drain()
@@ -364,7 +385,7 @@ class HTTPProtocolTests(SimpleTestCase):
         self.assertNotIn("secret", connection.request.call_args.args[2])
 
     def test_connection_refused_timeout_bad_json_and_redirect(self):
-        payload = {"port": 55000, "instance": str(uuid.uuid4()), "token": "a" * 64, "expires_at": 1, "operation": "check_service", "team_service": 1}
+        payload = {"port": 55000, "instance": str(uuid.uuid4()), "token": "a" * 64, "expires_at": 1, "operation": "check_service", "runtime": "training_http", "team_service": 1}
         for exception, expected in [(ConnectionRefusedError(), "DOWN"), (TimeoutError(), "ERROR")]:
             with patch("competitions.checker_http.http.client.HTTPConnection") as factory:
                 factory.return_value.request.side_effect = exception
@@ -374,6 +395,35 @@ class HTTPProtocolTests(SimpleTestCase):
                 factory.return_value.getresponse.return_value.status = status
                 factory.return_value.getresponse.return_value.read.return_value = body
                 self.assertEqual(perform_http(payload).status, "MUMBLE")
+
+    def test_public_check_rejects_empty_redirect_large_or_foreign_pages(self):
+        payload = dict(port=55000, instance=str(uuid.uuid4()), token="a" * 64, expires_at=1,
+                       operation="check_service", runtime="catalog_http", team_service=1)
+        link = b'<a href="/product?name=Atlas">Atlas</a>'
+        for responses, code in (
+            ([(200, b"")], "public_list"),
+            ([(302, link)], "public_list"),
+            ([(200, b"x" * 16385)], "public_list"),
+            ([(200, b'<a href="//example.invalid/product?name=Atlas">Atlas</a>')], "public_list"),
+            ([(200, link), (200, b"<h1>Atlas</h1>")], "public_detail"),
+        ):
+            with (
+                self.subTest(code=code, count=len(responses)),
+                patch.object(HTTPChecker, "_identify"),
+                patch("competitions.checker_http.http.client.HTTPConnection") as factory,
+            ):
+                conn = factory.return_value
+                replies = []
+                for status, body in responses:
+                    response = Mock(status=status)
+                    response.headers.get_content_type.return_value = "text/html"
+                    response.read.return_value = body
+                    replies.append(response)
+                conn.getresponse.side_effect = replies
+                self.assertEqual(perform_http(payload), HTTPResult("MUMBLE", code))
+                self.assertEqual(conn.request.call_count, len(replies))
+                for call in conn.request.call_args_list:
+                    self.assertNotIn("Authorization", call.kwargs["headers"])
 
     def test_http_get_compares_returned_flag_not_expected_hash(self):
         checker = HTTPChecker(55000, str(uuid.uuid4()), "a" * 64, 1)

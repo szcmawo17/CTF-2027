@@ -1,4 +1,4 @@
-"""Local CTF exercise: deliberate IDOR on public notes, no command execution."""
+"""Team services with separate public content and authenticated checker storage."""
 import hashlib
 import hmac
 import os
@@ -11,7 +11,7 @@ from itertools import islice
 from pathlib import Path
 from string import ascii_lowercase, ascii_uppercase
 
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, render_template, request
 
 from training_service.defense_protocol import proof
 
@@ -30,6 +30,9 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, value TEXT NOT NULL, expires_at REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS defense (id INTEGER PRIMARY KEY CHECK(id = 1))")
+        if runtime == "training_http":
+            db.execute("CREATE TABLE IF NOT EXISTS public_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)")
+            db.execute("INSERT OR IGNORE INTO public_notes VALUES (0, ?, ?)", ("Field notes", "Welcome to Notes"))
         if runtime == "catalog_http":
             db.execute("CREATE TABLE IF NOT EXISTS products (name TEXT PRIMARY KEY)")
             db.executemany("INSERT OR IGNORE INTO products VALUES (?)", [
@@ -141,28 +144,33 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             return jsonify(error="invalid"), 400
         return jsonify(products=catalog_search(query))
 
-    @app.get("/notes")
-    def notes():
-        with connect() as db:
-            if protected(db):
-                return jsonify(notes=[0])
-            rows = db.execute("SELECT id FROM notes WHERE expires_at > ? ORDER BY id LIMIT 256", (time.time(),)).fetchall()
-        return jsonify(notes=[row[0] for row in rows])
-
-    @app.get("/notes/<int:record_id>")
-    def note(record_id):
-        if record_id == 0:
-            with connect() as db:
+    if runtime == "training_http":
+        def public_page(record_id=None):
+            with closing(sqlite3.connect(path, timeout=2)) as db:
                 if protected(db):
-                    return jsonify(value="Welcome to Notes")
-        if not 0 < record_id < 2**63:
-            return jsonify(error="missing"), 404
-        # INTENTIONAL IDOR: no owner/session check. This is the exercise's exploit.
-        with connect() as db:
-            if protected(db):
-                return jsonify(error="missing"), 404
-            row = db.execute("SELECT value FROM notes WHERE id=? AND expires_at > ?", (record_id, time.time())).fetchone()
-        return (jsonify(value=row[0]), 200) if row else (jsonify(error="missing"), 404)
+                    db.execute("PRAGMA query_only=ON")
+                if record_id is None:
+                    return db.execute("SELECT id, title FROM public_notes ORDER BY id LIMIT 256").fetchall()
+                if record_id < 2**63:
+                    return db.execute("SELECT title, body FROM public_notes WHERE id=?", (record_id,)).fetchone()
+
+        @app.get("/")
+        def notebook():
+            return render_template("notes.html", entries=public_page())
+
+        @app.get("/read/<int:record_id>")
+        def read_note(record_id):
+            row = public_page(record_id)
+            return render_template("notes.html", entry=row) if row else (jsonify(error="missing"), 404)
+
+        @app.get("/notes")
+        def notes():
+            return jsonify(notes=[key for key, title in public_page()])
+
+        @app.get("/notes/<int:record_id>")
+        def note(record_id):
+            row = public_page(record_id)
+            return jsonify(value=row[1]) if row else (jsonify(error="missing"), 404)
 
     if runtime == "catalog_http":
         from training_service.storefront import storefront

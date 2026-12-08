@@ -13,6 +13,14 @@ from .services import setup_editable
 from .standings import ranked_scoreboard
 
 
+CHECKER_REASONS = {
+    "public_list": "Список или ссылка недоступны", "public_detail": "Карточка недоступна или содержимое неверно",
+    "checker": "Внутренняя ошибка checker", "unreachable": "Соединение отклонено",
+    "identity": "Экземпляр не подтвердил подлинность", "timeout": "Истекло время проверки",
+    "transport": "Ошибка связи", "endpoint": "Изменился экземпляр", "secret": "Недоступен ключ проверки",
+
+}
+
 OPERATIONS = {"put_flag": "Установка", "get_flag": "Сохранность", "check_service": "Доступность"}
 JOB_STATES = {"pending": "Ожидает", "running": "В работе", "done": "Обработано", "expired": "Истекло"}
 INSTANCE_STATES = {
@@ -87,9 +95,10 @@ def competition_overview(competition):
     )
     log = list(jobs.order_by("-created_at", "pk").values(
         "created_at", "finished_at", "flag__team_service__participation__team__name",
-        "flag__team_service__service__name", "operation", "state", "result",
+        "flag__team_service__service__name", "operation", "state", "result", "error_code",
     )[:30])
     for job in log:
+        job["reason"] = CHECKER_REASONS.get(job["error_code"], "Проверка не завершилась штатно" if job["error_code"] else "")
         job["operation_label"] = OPERATIONS[job["operation"]]
         job["state_label"] = JOB_STATES[job["state"]]
     return {
