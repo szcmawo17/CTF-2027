@@ -6,9 +6,9 @@ from flask import Blueprint, abort, render_template, request
 
 # Public specifications for the products shipped with each Catalog instance.
 SPECIFICATIONS = {
-    "Atlas": ("Карты", "Печатный атлас с указателем маршрутов.", "A5", "240 г"),
-    "Engineer's notebook": ("Канцелярия", "Полевой блокнот в клетку на 96 страниц.", "A6", "110 г"),
-    "Pocket compass": ("Навигация", "Магнитный компас в складном корпусе.", "55 × 50 мм", "48 г"),
+    "Atlas": ("Карты", "Печатный атлас с указателем маршрутов.", "A5", 240),
+    "Engineer's notebook": ("Канцелярия", "Полевой блокнот в клетку на 96 страниц.", "A6", 110),
+    "Pocket compass": ("Навигация", "Магнитный компас в складном корпусе.", "55 × 50 мм", 48),
 }
 
 
@@ -42,6 +42,8 @@ def storefront(database, search):
         if not 2 <= len(names) <= 3:
             return render_template("catalog.html", title="Сравнение товаров",
                                    error="Выберите от двух до трёх разных товаров."), 400
-        return render_template("catalog.html", title="Сравнение товаров", rows=product_rows(names))
+        rows = product_rows(names)
+        grams = sum(spec[3] for _, spec in rows) if all(spec for _, spec in rows) else None
+        return render_template("catalog.html", title="Сравнение товаров", rows=rows, grams=grams)
 
     return pages

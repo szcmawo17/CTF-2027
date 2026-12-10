@@ -23,7 +23,7 @@ ul{list-style:none;padding:0}li{display:flex;align-items:center;gap:1rem;border-
 {% if rows %}<div class="scroll"><table>
 <thead><tr><th scope="col">Характеристика</th>{% for name, spec in rows %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
 <tbody>{% for label in ('Категория', 'Описание', 'Формат', 'Вес') %}{% set i=loop.index0 %}
-<tr><th scope="row">{{ label }}</th>{% for name, spec in rows %}<td>{{ spec[i] if spec else 'Нет данных' }}</td>{% endfor %}</tr>{% endfor %}</tbody>
-</table></div>{% endif %}
+<tr><th scope="row">{{ label }}</th>{% for name, spec in rows %}<td>{{ spec[i] if spec else 'Нет данных' }}{% if spec and i == 3 %} г{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
+</table></div>{% if grams is defined and grams is not none %}<p>Общий вес комплекта <output>{{ grams }} г</output></p>{% endif %}{% endif %}
 {% if query is undefined or query %}<p><a href="{{ url_for('storefront.index') }}">Все товары</a></p>{% endif %}
 </main></html>

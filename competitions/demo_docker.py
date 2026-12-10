@@ -1,5 +1,6 @@
 """Resources for one local demo. All names originate here, never from requests."""
 import io
+import os
 import tarfile
 import uuid
 from contextlib import contextmanager
@@ -9,28 +10,12 @@ import docker
 from requests.exceptions import RequestException
 
 from .demo_inventory import LOCAL_ENGINE, RUN_FILE, RUN_LABEL, demo_instance_name, demo_inventory
-from .training_infrastructure import _validated_port, container_options
+from .training_infrastructure import _validated_port, container_options, has_training_limits
 
 
 def validate_sandbox(attrs, image, volume, network, run, *, started):
-    config, host = attrs["Config"], attrs["HostConfig"]
-    mounts = attrs.get("Mounts", [])
-    disks = [m for m in mounts if m.get("Type") != "tmpfs"]
-    bindings = host.get("PortBindings") or {}
-    if not (
-        attrs["Image"] == image and config["Labels"].get(RUN_LABEL) == run
-        and config["User"] == "10001:10001" and host["ReadonlyRootfs"] and not host["Privileged"]
-        and host.get("CapDrop") == ["ALL"] and not host.get("CapAdd")
-        and "no-new-privileges:true" in (host.get("SecurityOpt") or [])
-        and host["Memory"] == 128 * 1024**2 and host["NanoCpus"] == 500_000_000 and host["PidsLimit"] == 64
-        and not host.get("Devices") and not host.get("VolumesFrom") and not host.get("PublishAllPorts")
-        and host["NetworkMode"] == network and set(host.get("Tmpfs") or {}) == {"/tmp"}
-        and len(disks) == 1 and disks[0]["Type"] == "volume" and disks[0].get("Name") == volume
-        and disks[0]["Destination"] == "/data" and disks[0].get("RW")
-        and all(m["Destination"] == "/tmp" for m in mounts if m["Type"] == "tmpfs")
-        and set(bindings) == {"5000/tcp"} and len(bindings["5000/tcp"]) == 1
-        and bindings["5000/tcp"][0].get("HostIp") == "127.0.0.1"
-    ):
+    if (attrs["Image"] != image or attrs["Config"]["Labels"].get(RUN_LABEL) != run
+            or attrs["HostConfig"]["NetworkMode"] != network or not has_training_limits(attrs, volume)):
         raise RuntimeError("Demo container isolation check failed")
     if started:
         ports = attrs["NetworkSettings"]["Ports"]
@@ -42,14 +27,19 @@ def validate_sandbox(attrs, image, volume, network, run, *, started):
 
 def build_image(client, run, tag):
     source = Path(__file__).resolve().parents[1] / "training_service"
+    offline = os.environ.get("CTF_DOCKER_OFFLINE") == "1"
+    if offline:
+        client.images.get("python:3.12-slim")  # Require the local base before building.
     with io.BytesIO() as context:
         with tarfile.open(fileobj=context, mode="w") as archive:
             for name in ("Dockerfile", "requirements.txt", "__init__.py", "app.py", "defense_protocol.py",
-                         "storefront.py", "templates/catalog.html", "templates/notes.html"):
+                         "storefront.py", "memos.py", "releases.py", "storage.py", "templates/catalog.html", "templates/notes.html",
+                         "templates/memos.html", "templates/releases.html"):
                 archive.add(source / name, arcname=name, recursive=False)
         context.seek(0)
         image, _ = client.images.build(fileobj=context, custom_context=True, tag=tag, labels={RUN_LABEL: run},
-                                       rm=True, forcerm=True, use_config_proxy=False)
+                                       rm=True, forcerm=True, use_config_proxy=False, pull=False,
+                                       **({"network_mode": "none"} if offline else {}))
     return image
 
 

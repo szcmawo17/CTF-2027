@@ -15,7 +15,7 @@ class PublicPage(HTMLParser):
     def handle_starttag(self, tag, attrs):
         if tag == "tr":
             self.row = []
-        if tag in ("a", "h1", "th", "td", "article"):
+        if tag in ("a", "h1", "th", "td", "article", "code", "output"):
             self.tag, self.parts = tag, []
             self.href = dict(attrs).get("href")
 

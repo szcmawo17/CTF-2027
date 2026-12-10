@@ -123,15 +123,16 @@ def show_results(competition, *, open_browser):
 
 
 def serve_demo_queue(stop, competition, organizer, rounds, duration):
-    from .checker_worker import run_one
+    from .checker_worker import serve_queue
     from .demo_round import advance_schedule
     scheduled_number = 1 if rounds is not None else None
+    def advance():
+        nonlocal scheduled_number
+        if scheduled_number is not None:
+            scheduled_number = advance_schedule(competition, organizer, scheduled_number, rounds, duration)
+
     try:
-        while not stop.is_set():
-            if not run_one():
-                if scheduled_number is not None and not stop.is_set():
-                    scheduled_number = advance_schedule(competition, organizer, scheduled_number, rounds, duration)
-                stop.wait(1)
+        serve_queue(stop, on_idle=advance)
     except Exception:
         print("Worker остановился. Проверьте очередь в обзоре и завершите показ клавишей Enter.", flush=True)
         raise RuntimeError("Demo checker worker stopped") from None

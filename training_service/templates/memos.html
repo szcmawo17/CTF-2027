@@ -1,0 +1,9 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Личный блокнот · Notes</title><style>body{max-width:42rem;margin:2rem auto;padding:0 1rem;font:1rem/1.6 system-ui;color:#20352c}form,label{display:grid;gap:.5rem}form{margin:1rem 0}textarea,input,button{padding:.5rem;font:inherit}code,article{overflow-wrap:anywhere;white-space:pre-wrap}</style>
+<main><a href="/">Публичные заметки</a><h1>Личный блокнот</h1>
+<p>Запись хранится 30 минут. Любой, кому вы передадите ключ, сможет прочитать или удалить её.</p>
+{% if error %}<p role="alert">{{ error }}</p>{% endif %}{% if key %}<p>Сохраните ключ записи</p><code>{{ key }}</code>{% endif %}
+{% if body %}<article>{{ body }}</article>{% endif %}{% if deleted %}<p>Запись удалена.</p>{% endif %}
+<form method="post" action="/memos/save"><label>Новая запись<textarea name="body" required maxlength="500"></textarea></label><button>Сохранить</button></form>
+<form method="post" action="/memos/read"><label>Ключ записи<input name="key" type="password" required maxlength="64" autocomplete="off"></label>
+<button>Прочитать</button><button formaction="/memos/delete">Удалить</button></form></main></html>

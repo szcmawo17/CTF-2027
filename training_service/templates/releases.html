@@ -1,0 +1,4 @@
+<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ name or 'Архив выпусков' }}</title><style>body{max-width:45rem;margin:3rem auto;padding:0 1rem;font:1rem/1.6 system-ui;color:#20352c}code{overflow-wrap:anywhere}</style>
+<main>{% if name %}<a href="/">Все выпуски</a><h1>{{ name }}</h1><p>{{ size }} байт</p><p>SHA-256</p><code>{{ digest }}</code><p><a href="{{ url_for('releases.download', name=name) }}">Скачать</a></p>
+{% else %}<h1>Архив выпусков</h1><ul>{% for file in names %}<li><a href="{{ url_for('releases.detail', name=file) }}">{{ file }}</a></li>{% endfor %}</ul>{% endif %}</main></html>

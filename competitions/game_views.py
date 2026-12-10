@@ -2,7 +2,7 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Exists, OuterRef
+from django.db.models import Exists, F, OuterRef
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
@@ -44,11 +44,17 @@ def game_detail(request, competition_id):
         own_results = CheckerRun.objects.filter(
             flag__round=game_round, flag__team_service__participation=player.participation,
         ).values("flag__team_service__service__name", "put_status", "get_status", "service_status")
+    endpoints = ()
     defendable = ()
     history = ()
     if player:
         history = DefenseAction.objects.filter(endpoint__team_service__participation=player.participation
             ).select_related("endpoint__team_service__service", "captain__user").order_by("-pk")[:20]
+        if competition.status == "running":
+            endpoints = player.participation.services.filter(
+                service__runtime__in=Service.HTTP_RUNTIMES, status="running", host_port__range=(1024, 65535),
+                checker_endpoint__port=F("host_port"), checker_endpoint__container_id=F("container_id"),
+            ).exclude(container_id="").values("service__name", "host_port").order_by("service__name", "pk")
         if player.role == "captain" and competition.status == "running":
             confirmed = DefenseAction.objects.filter(endpoint__team_service=OuterRef("pk"),
                 instance_id=OuterRef("checker_endpoint__instance_id"), state="confirmed")
@@ -58,7 +64,7 @@ def game_detail(request, competition_id):
     return render(request, "competitions/game.html", {
         "competition": competition, "game_round": game_round, "organizer": organizer,
         "player": player, "own_results": own_results,
-        "defendable": defendable, "defense_history": history,
+        "endpoints": endpoints, "defendable": defendable, "defense_history": history,
         "next_number": game_round.number + 1 if game_round else 1,
         "submissions_open": (
             competition.status == "running" and game_round is not None

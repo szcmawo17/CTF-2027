@@ -1,13 +1,14 @@
 """Trusted local worker. Claim/execute/record can later use another transport."""
 from django.core.exceptions import ValidationError
-from django.db import connection
+from django.db import OperationalError, close_old_connections, connection
+from django.db.models import Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from .checker_http import HTTPResult, bounded_http
 from .checker_jobs import claim_job, record_result
 from .checker_secrets import unseal
-from .models import CheckerJob, FlagMaterial
+from .models import CheckerJob, FlagMaterial, Round
 
 
 @sensitive_variables()
@@ -44,3 +45,31 @@ def run_one():
     result = execute_claim(claim)
     record_result(claim, result)
     return True
+
+
+def serve_queue(stop, *, interval=1, on_idle=None, limit=None):
+    """Continue across empty queues and later rounds. Stop between claimed jobs."""
+    count = 0
+    while not stop.is_set() and (limit is None or count < limit):
+        close_old_connections()
+        try:
+            due = Round.objects.filter(checker_backend="http", competition__status="running").filter(
+                Q(state="checking") | Q(state="open", expires_at__lte=timezone.now()))
+            worked = (CheckerJob.objects.filter(state__in=("pending", "running")).exists() or due.exists()) and run_one()
+        except (ValidationError, OperationalError) as error:
+            # SQLite contention can also occur while recording a completed request.
+            # Its committed lease remains authoritative if the write failed.
+            cause = error.__cause__
+            if isinstance(cause, OperationalError):
+                cause = cause.__cause__
+            if (getattr(cause, "sqlite_errorcode", 0) & 255) not in (5, 6):
+                raise
+            stop.wait(interval)
+            continue
+        if worked:
+            count += 1
+        else:
+            if on_idle and not stop.is_set():
+                on_idle()
+            stop.wait(interval)
+    return count

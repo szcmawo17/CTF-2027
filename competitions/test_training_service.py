@@ -6,6 +6,7 @@ import uuid
 from pathlib import Path
 from unittest.mock import Mock, patch
 
+from django.core.exceptions import ValidationError
 from django.test import SimpleTestCase, TransactionTestCase
 
 from training_service.app import create_app
@@ -95,7 +96,13 @@ class TrainingProvisionTests(HTTPFixtures, TransactionTestCase):
             self.assertFalse(connection.in_atomic_block)
             container = Mock(id="training-container", status="running")
             container.attrs = {"Config": {"Labels": kwargs["labels"], "User": kwargs["user"]},
-                               "HostConfig": {"ReadonlyRootfs": True, "Privileged": False},
+                               "HostConfig": {"ReadonlyRootfs": True, "Privileged": False, "CapDrop": ["ALL"],
+                                              "SecurityOpt": kwargs["security_opt"], "Memory": 128 * 1024**2,
+                                              "NanoCpus": kwargs["nano_cpus"], "PidsLimit": kwargs["pids_limit"],
+                                              "Tmpfs": kwargs["tmpfs"], "NetworkMode": "bridge",
+                                              "PortBindings": {"5000/tcp": [{"HostIp": "127.0.0.1", "HostPort": ""}]}},
+                               "Mounts": [{"Type": "volume", "Name": next(iter(kwargs["volumes"])),
+                                           "Destination": "/data", "RW": True}],
                                "NetworkSettings": {"Ports": {"5000/tcp": [{"HostIp": "127.0.0.1", "HostPort": "55004"}]}}}
             return container
 
@@ -110,7 +117,26 @@ class TrainingProvisionTests(HTTPFixtures, TransactionTestCase):
         self.assertEqual(options["volumes"], {f"ctf-training-{endpoint.instance_id.hex}": {"bind": "/data", "mode": "rw"}})
         self.assertEqual(set(options["environment"]), {"CHECKER_TOKEN", "CHECKER_INSTANCE"})
         self.assertNotIn(options["environment"]["CHECKER_TOKEN"], endpoint.token_ciphertext)
+        self.assertFalse(options["use_config_proxy"])
         self.assertEqual((endpoint.container_id, endpoint.port), ("training-container", 55004))
+
+        container = run("image", **options)
+        client.containers.get.return_value = container
+        container.status = "exited"
+        def resume():
+            container.status = "running"
+            container.attrs["NetworkSettings"]["Ports"]["5000/tcp"][0]["HostPort"] = "55005"
+        container.start.side_effect = resume
+        with patch("competitions.infrastructure.get_docker_client", return_value=client):
+            deploy_training_service(service)
+        endpoint.refresh_from_db()
+        self.assertEqual((endpoint.container_id, endpoint.port), ("training-container", 55005))
+        container.status = "exited"
+        container.start.reset_mock()
+        container.attrs["Mounts"].append({"Type": "bind", "Destination": "/data/other"})
+        with patch("competitions.infrastructure.get_docker_client", return_value=client), self.assertRaises(ValidationError):
+            deploy_training_service(service)
+        container.start.assert_not_called()
 
     def test_missing_existing_container_is_not_automatically_recreated(self):
         import docker

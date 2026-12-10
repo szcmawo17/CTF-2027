@@ -1,5 +1,10 @@
 import os
+import sqlite3
 import tempfile
+import time
+from concurrent.futures import ThreadPoolExecutor
+from contextlib import closing, contextmanager
+from threading import Event
 from pathlib import Path
 from unittest import skipUnless
 from unittest.mock import patch
@@ -10,6 +15,7 @@ from django.contrib.auth.models import Permission
 from django.core.exceptions import ValidationError
 from django.core.management import call_command
 from django.test import Client, TestCase, TransactionTestCase, override_settings
+from django.db import OperationalError, connections
 from django.urls import reverse
 from django.utils import timezone
 
@@ -114,6 +120,41 @@ class TournamentManagementTests(LifecycleFixtures, TestCase):
         self.assertFalse(c.launch_attempts.exists())
 
 
+@contextmanager
+def watching_worker():
+    """Run the operator's command across rounds using the shared Django test database."""
+    stop = Event()
+
+    def work():
+        try:
+            call_command("checker_worker", watch=True)
+        finally:
+            connections.close_all()
+
+    with patch("competitions.management.commands.checker_worker.Event", return_value=stop), ThreadPoolExecutor(1) as pool:
+        future = pool.submit(work)
+        def until(predicate):
+            deadline = time.monotonic() + 90
+            while True:
+                try:
+                    if predicate():
+                        return
+                except OperationalError as error:
+                    if (getattr(error.__cause__, "sqlite_errorcode", 0) & 255) not in (5, 6):
+                        raise
+                if future.done():
+                    future.result()
+                    raise AssertionError("Worker exited before completing the round")
+                if time.monotonic() > deadline:
+                    raise AssertionError("Timed out waiting for checker jobs")
+                time.sleep(.15)
+        try:
+            yield until
+        finally:
+            stop.set()
+            future.result(timeout=15)
+
+
 class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
     def role_client(self, user):
         client = Client(enforce_csrf_checks=True)
@@ -132,11 +173,13 @@ class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
         red, blue = self.role_client(self.alice), self.role_client(self.bob)
         public = Client()
         notes = Service.objects.create(name="Notes", runtime="training_http")
+        catalog = Service.objects.create(name="Catalog", runtime="catalog_http")
+        releases = Service.objects.create(name="Releases", runtime="release_http")
         new = reverse("competition_create")
         self.assertContains(organizer.get(reverse("manage_competitions")), new)
         self.assertContains(organizer.get(new), f"{notes.name} — {notes.get_runtime_display()}")
         created = self.submit(organizer, new, {
-            "name": "Open Cup", "description": "Team tournament", "services": [notes.pk], "status": "running",
+            "name": "Open Cup", "description": "Team tournament", "services": [notes.pk, catalog.pk, releases.pk], "status": "running",
         })
         c = Competition.objects.get(name="Open Cup")
         overview = reverse("organizer_overview", args=[c.pk])
@@ -170,38 +213,63 @@ class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
                            side_effect=lambda service: provision_demo_service(service, launch)) as provision:
                     self.submit(organizer, action("start"))
                     self.submit(organizer, action("start"))
-                    self.assertEqual(provision.call_count, 2)
+                    self.assertEqual(provision.call_count, 6)
                 c.refresh_from_db()
                 self.assertEqual(c.status, "running")
                 self.assertIsNotNone(c.roster_frozen_at)
                 self.assertEqual(c.launch_attempts.count(), 1)
                 provisioned = TeamService.objects.filter(participation__competition=c, status="running")
-                self.assertEqual(provisioned.values("host_port").distinct().count(), 2)
+                self.assertEqual(provisioned.values("host_port").distinct().count(), 6)
                 self.assertContains(red.get(reverse("profile")), game)
                 self.assertContains(organizer.get(overview), game)
-                self.submit(organizer, reverse("game_open_round", args=[c.pk]), {"number": 1, "backend": "http"})
-                round_one = c.rounds.get()
-                call_command("checker_worker", max_jobs=2)
-                self.assertEqual(round_one.flags.filter(state="installed").count(), 2)
-                self.assertEqual(blue.get(game).status_code, 200)
-                self.assertNotContains(organizer.get(overview), action("finish"))
-                self.submit(organizer, action("finish"))
-                self.assertContains(public.get(scores), "Предварительный")
-                self.submit(organizer, reverse("game_finish_round", args=[c.pk, round_one.pk]))
-                round_one.refresh_from_db()
-                self.assertEqual(round_one.state, "checking")
-                self.submit(organizer, action("finish"))
-                c.refresh_from_db()
-                self.assertEqual(c.status, "running")
-                call_command("checker_worker", max_jobs=4)
-                self.assertEqual(CheckerJob.objects.filter(flag__round=round_one, state="done", result="OK").count(), 6)
+                red_page = red.get(game)
+                for instance in provisioned:
+                    address = f"http://127.0.0.1:{instance.host_port}/"
+                    if instance.participation.team_id == self.red.pk:
+                        self.assertContains(red_page, address)
+                    else:
+                        self.assertNotContains(red_page, address)
+                experiment = instances is localhost_instances
+                archive = provisioned.get(service=releases, participation__team=self.blue)
+                rounds = 3 if experiment else 2
+                with watching_worker() as until:
+                    for number in range(1, rounds + 1):
+                        if number == 2:
+                            for service in provisioned.filter(participation__team=self.red):
+                                defense = reverse("game_apply_defense", args=[c.pk, service.pk])
+                                self.submit(red, defense)
+                                self.assertTrue(service.checker_endpoint.defense_actions.filter(state="confirmed").exists())
+                        if experiment and number in (2, 3):
+                            archive_db = directory / f"{archive.checker_endpoint.instance_id}.sqlite3"
+                            content = b"changed fixture" if number == 2 else b"Field guide, edition 1\n"
+                            with closing(sqlite3.connect(archive_db)) as db, db:
+                                db.execute("UPDATE releases SET body=? WHERE name='field-guide.txt'", (content,))
+                        self.submit(organizer, reverse("game_open_round", args=[c.pk]), {"number": number, "backend": "http"})
+                        current = c.rounds.get(number=number)
+                        until(lambda: current.flags.filter(state="installed").count() == 6)
+                        self.assertEqual(blue.get(game).status_code, 200)
+                        self.assertNotContains(organizer.get(overview), action("finish"))
+                        self.submit(organizer, action("finish"))
+                        self.assertContains(public.get(scores), "Предварительный")
+                        self.submit(organizer, reverse("game_finish_round", args=[c.pk, current.pk]))
+                        until(lambda: c.rounds.filter(pk=current.pk, state="finished").exists())
+                        jobs = CheckerJob.objects.filter(flag__round=current, state="done")
+                        damaged = experiment and number == 2
+                        self.assertEqual(jobs.filter(result="OK").count(), 17 if damaged else 18)
+                        if damaged:
+                            failure = jobs.get(result="MUMBLE")
+                            self.assertEqual((failure.flag.team_service_id, failure.operation, failure.error_code),
+                                             (archive.pk, "check_service", "manifest"))
+                            self.assertEqual(jobs.filter(operation="get_flag", result="OK").count(), 6)
+                        totals = {row["team"].name: row["total"] for row in public.get(scores).context["rows"]}
+                        self.assertEqual(totals, {"Red": 33 * number, "Blue": 33 * number - int(experiment and number >= 2)})
                 self.assertContains(organizer.get(overview), action("finish"))
                 self.submit(organizer, action("finish"))
-                self.assertEqual(provisioned.count(), 2)
+                self.assertEqual(provisioned.count(), 6)
                 ranking = public.get(scores)
                 self.assertContains(ranking, "Итоговый")
                 self.assertCountEqual([(r["team"].name, r["rank"], r["total"]) for r in ranking.context["rows"]],
-                                      [("Blue", 1, 11), ("Red", 1, 11)])
+                                      ([("Blue", 2, 98), ("Red", 1, 99)] if experiment else [("Blue", 1, 66), ("Red", 1, 66)]))
                 self.assertContains(red.get(reverse("profile")), scores)
 
     @skipUnless(os.environ.get("CTF_RUN_HTTP_INTEGRATION") == "1", "opt-in localhost services")

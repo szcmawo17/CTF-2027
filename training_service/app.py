@@ -14,13 +14,14 @@ from string import ascii_lowercase, ascii_uppercase
 from flask import Flask, jsonify, render_template, request
 
 from training_service.defense_protocol import proof
+from training_service.storage import public_reader
 
 # Match SQLite's built-in lower() for literal searches in either mode.
 ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
 
 
 def create_app(*, database, token, instance_id, runtime="training_http"):
-    if runtime not in ("training_http", "catalog_http"):
+    if runtime not in ("training_http", "catalog_http", "release_http"):
         raise ValueError("Unknown training runtime")
     if not re.fullmatch(r"[0-9a-f]{64}", token):
         raise ValueError("A dedicated checker token is required")
@@ -114,23 +115,23 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
                 or not hmac.compare_digest(proof(token, "apply", instance, runtime, nonce), signature)):
             return jsonify(error="unauthorized"), 403
         with connect() as db:
+            if runtime == "release_http":
+                from training_service.releases import seal_archive
+                if not seal_archive(db):
+                    return jsonify(error="manifest mismatch"), 409
             db.execute("INSERT OR IGNORE INTO defense VALUES (1)")
         # The transaction has committed before the confirmation is signed.
         return jsonify(proof=proof(token, "confirmed", instance, runtime, nonce))
 
-    def protected(db):
-        return db.execute("SELECT 1 FROM defense WHERE id=1").fetchone() is not None
-
     def catalog_search(query):
-        with closing(sqlite3.connect(path, timeout=2)) as db:
-            if not protected(db):
+        with public_reader(path) as (db, protected):
+            if not protected:
                 # The initial teaching mode searches only the public catalog in Python.
                 products = db.execute("SELECT name FROM products ORDER BY name")
                 term = query.translate(ASCII_LOWER)
                 matches = (name for name, in products if term in name.translate(ASCII_LOWER))
                 return list(islice(matches, 30))
 
-            db.execute("PRAGMA query_only=ON")
             rows = db.execute("SELECT name FROM products WHERE instr(lower(name), lower(?)) > 0 "
                               "ORDER BY name LIMIT 30", (query,)).fetchall()
         return [name for name, in rows]
@@ -145,10 +146,11 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
         return jsonify(products=catalog_search(query))
 
     if runtime == "training_http":
+        from training_service.memos import memos
+        app.register_blueprint(memos(path))
+
         def public_page(record_id=None):
-            with closing(sqlite3.connect(path, timeout=2)) as db:
-                if protected(db):
-                    db.execute("PRAGMA query_only=ON")
+            with public_reader(path) as (db, _):
                 if record_id is None:
                     return db.execute("SELECT id, title FROM public_notes ORDER BY id LIMIT 256").fetchall()
                 if record_id < 2**63:
@@ -175,6 +177,9 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
     if runtime == "catalog_http":
         from training_service.storefront import storefront
         app.register_blueprint(storefront(path, catalog_search))
+    if runtime == "release_http":
+        from training_service.releases import releases
+        app.register_blueprint(releases(path))
     return app
 
 

@@ -260,13 +260,14 @@ class PlayerParticipation(models.Model):
 
 
 class Service(models.Model):
-    HTTP_RUNTIMES = ("training_http", "catalog_http")
+    HTTP_RUNTIMES = ("training_http", "catalog_http", "release_http")
     name = models.CharField(max_length=100)
     description = models.TextField()
     runtime = models.CharField(max_length=20, default="legacy", choices=[
         ("legacy", "Существующий тестовый сервис"),
         ("training_http", "Учебные заметки (HTTP checker)"),
         ("catalog_http", "Учебный каталог (HTTP checker)"),
+        ("release_http", "Архив выпусков (HTTP checker)"),
     ])
 
     def __str__(self):

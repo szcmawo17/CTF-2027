@@ -8,16 +8,12 @@ import secrets
 import socket
 from dataclasses import dataclass
 
-from .checker_protocol import CheckerStatus
+from .checker_protocol import CheckerStatus, ProtocolFailure
+from .checker_scenarios import SCENARIOS
 from .public_checker import PublicPage
 from training_service.defense_protocol import proof
 
 HTTP_BUDGET = 8  # Hard parent-enforced wall-clock limit, including headers/body.
-
-
-class ProtocolFailure(Exception):
-    def __init__(self, status, code, retryable=False):
-        self.status, self.code, self.retryable = status, code, retryable
 
 
 @dataclass(frozen=True)
@@ -28,7 +24,8 @@ class HTTPResult:
 
 
 class HTTPChecker:
-    def __init__(self, port, instance_id, token, expires_at):
+    def __init__(self, port, instance_id, token, expires_at, runtime="training_http"):
+        self.runtime = runtime
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ProtocolFailure("ERROR", "endpoint")
         self.port, self.instance_id = port, str(instance_id)
@@ -89,19 +86,24 @@ class HTTPChecker:
         digest = hashlib.sha256(value.encode()).hexdigest()
         return CheckerStatus.OK if hmac.compare_digest(digest, expected_digest) else CheckerStatus.MUMBLE
 
-    def _page(self, path, code):
+    def memo(self, action, **data):
+        try:
+            return self._post("/memos/" + action, data, authenticated=False)
+        except ProtocolFailure as error:
+            if error.code in ("response", "authentication"):
+                raise ProtocolFailure("MUMBLE", "memo") from None
+            raise
+
+    def read_public(self, path, code, media_type):
         conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=3)
         try:
-            conn.request("GET", path, headers={"Accept": "text/html"})
+            conn.request("GET", path, headers={"Accept": media_type})
             response = conn.getresponse()
             body = response.read(16385)
             if (response.status != 200 or len(body) > 16384
-                    or response.headers.get_content_type() != "text/html"):
+                    or response.headers.get_content_type() != media_type):
                 raise ProtocolFailure("MUMBLE", code)
-            page = PublicPage()
-            page.feed(body.decode("utf-8"))
-            page.close()
-            return page
+            return body
         except ConnectionRefusedError:
             raise ProtocolFailure("DOWN", "unreachable") from None
         except (ValueError, AssertionError):
@@ -111,26 +113,32 @@ class HTTPChecker:
         finally:
             conn.close()
 
-    def check_service(self, team_service_id, runtime):
-        # Windows can take just over two seconds to report a refused loopback connection.
+    def public_page(self, path, code):
+        body = self.read_public(path, code, "text/html")
+        page = PublicPage()
+        try:
+            page.feed(body.decode("utf-8"))
+            page.close()
+        except (ValueError, AssertionError):
+            raise ProtocolFailure("MUMBLE", code) from None
+        return page
+
+    def check_service(self, team_service_id):
         self._identify(timeout=3)
-        if runtime == "catalog_http":
-            listing, title, allowed = "/?q=atlas", "Atlas", "/product?name=Atlas"
-        elif runtime == "training_http":
-            listing, title, allowed = "/", "Field notes", "/read/0"
-        else:
+        check_public = SCENARIOS.get(self.runtime)
+        if check_public is None:
             raise ProtocolFailure("ERROR", "checker")
-        page = self._page(listing, "public_list")
-        # Accept only the known relative detail route. Redirects are never followed.
-        target = next((href for label, href in page.links if label == title and href == allowed), None)
-        if target is None:
-            raise ProtocolFailure("MUMBLE", "public_list")
-        detail = self._page(target, "public_detail")
-        correct = (("Вес", "240 г") in detail.rows if runtime == "catalog_http"
-                   else ("article", "Welcome to Notes") in detail.fields)
-        if ("h1", title) not in detail.fields or not correct:
-            raise ProtocolFailure("MUMBLE", "public_detail")
+        check_public(self)
         return CheckerStatus.OK
+
+    def detail(self, listing, title, allowed, code="public_detail"):
+        page = self.public_page(listing, "public_list")
+        if (title, allowed) not in page.links:
+            raise ProtocolFailure("MUMBLE", "public_list")
+        detail = self.public_page(allowed, code)
+        if ("h1", title) not in detail.fields:
+            raise ProtocolFailure("MUMBLE", code)
+        return detail
 
     def apply_defense(self, runtime):
         nonce = secrets.token_hex(32)
@@ -147,14 +155,17 @@ class HTTPChecker:
 def perform_http(payload):
     """Private worker entry point; payload must come from a claimed DB job."""
     try:
-        checker = HTTPChecker(payload["port"], payload["instance"], payload["token"], payload["expires_at"])
+        runtime = payload.get("runtime", "training_http")
+        if runtime not in SCENARIOS:
+            return HTTPResult("ERROR", "checker")
+        checker = HTTPChecker(payload["port"], payload["instance"], payload["token"], payload["expires_at"], runtime)
         op = payload["operation"]
         if op == "put_flag":
             status = checker.put_flag(payload["team_service"], payload["flag"], payload["value"])
         elif op == "get_flag":
             status = checker.get_flag(payload["team_service"], payload["flag"], payload["digest"])
         elif op == "check_service":
-            status = checker.check_service(payload["team_service"], payload["runtime"])
+            status = checker.check_service(payload["team_service"])
         elif op == "apply_defense":
             status = checker.apply_defense(payload["runtime"])
         else:
