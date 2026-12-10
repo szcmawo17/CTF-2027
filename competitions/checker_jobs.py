@@ -13,6 +13,7 @@ from .models import CheckerEndpoint, CheckerJob, CheckerRun, FlagMaterial, Round
 from .mutation import serialized_mutation
 
 LEASE_SECONDS = 20
+MAX_ATTEMPTS = 3
 CHECK_GRACE_SECONDS = 60
 TERMINAL = ("done", "expired")
 SAFE_CODES = {"memo", "manifest", "comparison", "public_list", "public_detail", "", "unreachable", "response", "authentication", "identity", "timeout", "transport", "checker", "worker_exit", "endpoint", "secret", "expired", "lease_exhausted", "put_failed"}
@@ -54,7 +55,7 @@ def _expire_jobs(now):
     for job in CheckerJob.objects.filter(state__in=["pending", "running"]).select_related("flag"):
         if job.deadline <= now:
             _terminal(job, "ERROR", "expired", now, "expired")
-        elif job.state == "running" and job.lease_until <= now and job.attempts >= 3:
+        elif job.state == "running" and job.lease_until <= now and job.attempts >= MAX_ATTEMPTS:
             _terminal(job, "ERROR", "lease_exhausted", now)
     FlagMaterial.objects.filter(expires_at__lte=now).delete()
 
@@ -131,7 +132,7 @@ def claim_job():
         required = "open" if job.operation == "put_flag" else "checking"
         if game_round.state != required or (job.state == "running" and job.lease_until > now):
             continue
-        if job.attempts >= 3:
+        if job.attempts >= MAX_ATTEMPTS:
             continue
         job.attempts += 1
         job.state, job.lease = "running", uuid.uuid4()
@@ -159,7 +160,7 @@ def record_result(claim, result):
             or endpoint.port != job.port or service.host_port != job.port
             or endpoint.container_id != job.container_id or service.container_id != job.container_id):
         result = HTTPResult("ERROR", "endpoint")
-    if result.retryable and job.attempts < 3 and now + timedelta(seconds=2) < job.deadline:
+    if result.retryable and job.attempts < MAX_ATTEMPTS and now + timedelta(seconds=2) < job.deadline:
         job.state, job.lease, job.lease_until, job.error_code = "pending", None, None, result.code
         job.save(update_fields=["state", "lease", "lease_until", "error_code"])
     else:

@@ -51,6 +51,18 @@
     <div><dt>В работе</dt><dd>{{ queue.running }}</dd></div>
     <div><dt>Истекли</dt><dd>{{ queue.expired }}</dd></div>
   </dl>
+  {% if recovering %}
+  <h3>Активные попытки и повторы</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="Активные попытки и повторы">
+    <table><thead><tr><th scope="col">Команда · сервис</th><th scope="col">Проверка</th><th scope="col">Попытка</th><th scope="col">Аренда до</th><th scope="col">Срок задания</th><th scope="col">Состояние</th></tr></thead>
+      <tbody>{% for job in recovering %}
+        <tr><th scope="row">{{ job.flag__team_service__participation__team__name }} · {{ job.flag__team_service__service__name }}</th>
+          <td>{{ job.operation_label }}</td><td>{{ job.attempts }} / {{ max_attempts }}</td>
+          <td>{{ job.lease_until|date:"H:i:s"|default:"—" }}</td><td>{{ job.deadline|date:"H:i:s" }}</td><td>{{ job.recovery_label }}</td></tr>
+      {% endfor %}</tbody></table>
+  </div>
+  {% if more_recovering %}<p>Показаны 30 заданий с ближайшим сроком.</p>{% endif %}
+  {% endif %}
   {% if game_round.checker_backend == "mock" %}<p>В этом раунде используется mock-проверка. Её результаты видны в таблице сервисов.</p>{% endif %}
   <a href="{% url 'organizer_overview' competition.pk %}">Обновить состояние</a>
 </section>
@@ -77,7 +89,7 @@
       <tbody>{% for job in jobs %}
         <tr><td>{{ job.created_at|date:"H:i:s" }}</td><td>{{ job.finished_at|date:"H:i:s"|default:"—" }}</td>
           <th scope="row">{{ job.flag__team_service__participation__team__name }}</th><td>{{ job.flag__team_service__service__name }}</td>
-          <td>{{ job.operation_label }}</td><td><span class="badge job-{{ job.state }}">{{ job.state_label }}</span></td>
+          <td>{{ job.operation_label }}</td><td><span class="badge job-{{ job.state }}">{{ job.state_label }}</span>{% if job.attempts > 1 %} · Попыток: {{ job.attempts }}{% endif %}</td>
           <td>{% if job.result %}<span class="badge {{ job.result }}">{{ job.result }}</span>{% if job.reason %} · {{ job.reason }}{% endif %}{% else %}Не проверено{% endif %}</td></tr>
       {% empty %}<tr><td class="empty" colspan="7">HTTP-заданий пока нет.</td></tr>{% endfor %}</tbody>
     </table>

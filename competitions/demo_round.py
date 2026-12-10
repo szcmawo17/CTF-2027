@@ -100,7 +100,7 @@ def provision_demo_service(service, launch):
     _record(service, endpoint, identity, port)
 
 
-def prepare_competition(launch, description, *, output):
+def prepare_competition(launch, description, *, output, include_releases=False):
     database = connection.settings_dict["NAME"]
     test_database = str(database).startswith("file:memorydb_") or database == ":memory:"
     if not test_database and database != settings.DEMO_DIR / "demo.sqlite3":
@@ -111,8 +111,12 @@ def prepare_competition(launch, description, *, output):
     organizer.user_permissions.add(Permission.objects.get(content_type__app_label="competitions", codename="change_competition"))
     alice = users.create_user(username="red-captain")
     bob = users.create_user(username="blue-captain")
-    competition = Competition.objects.create(name="Notes and Catalog", description=description)
-    for name, runtime in (("Notes", "training_http"), ("Catalog", "catalog_http")):
+    service_types = [("Notes", "training_http"), ("Catalog", "catalog_http")]
+    if include_releases:
+        service_types.append(("Release Archive", "release_http"))
+    name = "Notes, Catalog and Release Archive" if include_releases else "Notes and Catalog"
+    competition = Competition.objects.create(name=name, description=description)
+    for name, runtime in service_types:
         competition.services.add(Service.objects.create(name=name, runtime=runtime))
     open_registration(competition, organizer)
     register_team(competition, create_team("Red", alice), alice)
@@ -127,8 +131,9 @@ def prepare_competition(launch, description, *, output):
     verify(competition.roster_frozen_at and competition.players.filter(role="captain").count() == 2,
            "Frozen roster mismatch")
     instances = TeamService.objects.filter(participation__competition=competition)
-    verify(instances.count() == 4 and instances.values("host_port").distinct().count() == 4, "Expected four instances")
-    output("Registration closed. Two captains on the frozen roster, four distinct localhost ports.")
+    expected = 2 * len(service_types)
+    verify(instances.count() == expected == instances.values("host_port").distinct().count(), "Instance count mismatch")
+    output(f"Registration closed. Two captains on the frozen roster, {expected} distinct localhost ports.")
     return competition, organizer
 
 

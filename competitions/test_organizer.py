@@ -1,11 +1,14 @@
+from datetime import timedelta
+
 from django.contrib.auth.models import Permission
 from django.test import TestCase, TransactionTestCase
 from django.urls import reverse
+from django.utils import timezone
 
 from .game_services import finish_round
 from .checker_http import HTTPResult
 from .checker_jobs import claim_job, record_result
-from .models import Competition
+from .models import CheckerJob, Competition
 from .test_game_engine import GameFixtures
 from .test_real_checker import HTTPFixtures
 
@@ -66,6 +69,36 @@ class OrganizerOverviewTests(GameFixtures, TestCase):
 
 
 class OrganizerQueueTests(HTTPFixtures, TransactionTestCase):
+    def test_recovery_snapshot_matches_deadlines_and_does_not_consume_attempts(self):
+        self.client.force_login(self.organizer)
+        url = reverse("organizer_overview", args=[self.competition.pk])
+        self.open_http()
+        claim = claim_job()
+        job = CheckerJob.objects.filter(pk=claim.job_id)
+        page = self.client.get(url)
+        self.assertContains(page, "Задание закреплено за worker")
+        self.assertNotContains(page, str(claim.lease))
+        past = timezone.now() - timedelta(seconds=1)
+        job.update(lease_until=past)
+        self.assertContains(self.client.get(url), "Worker может повторить задание")
+        job.update(attempts=3)
+        self.assertContains(self.client.get(url), "Попытки исчерпаны")
+        job.update(deadline=past)
+        self.assertContains(self.client.get(url), "Срок задания истёк")
+        self.assertEqual(job.values_list("state", "attempts").get(), ("running", 3))
+
+    def test_pending_retry_and_completed_retry_are_visible(self):
+        self.client.force_login(self.organizer)
+        url = reverse("organizer_overview", args=[self.competition.pk])
+        self.open_http()
+        claim = claim_job()
+        record_result(claim, HTTPResult("ERROR", "transport", retryable=True))
+        self.assertContains(self.client.get(url), "В очереди на повтор")
+        self.drain()
+        page = self.client.get(url)
+        self.assertContains(page, "Попыток: 2")
+        self.assertNotContains(page, "В очереди на повтор")
+
     def test_checking_round_reports_the_actual_queue_and_scoped_results(self):
         self.client.force_login(self.organizer)
         url = reverse("organizer_overview", args=[self.competition.pk])

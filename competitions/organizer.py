@@ -7,6 +7,7 @@ from django.db.models import Count, Q
 from django.db.models.functions import Coalesce
 from django.utils import timezone
 
+from .checker_jobs import MAX_ATTEMPTS
 from .models import CheckerJob, CheckerRun, ScoreEvent, TeamService
 from .roster_services import round_setup_issue
 from .services import setup_editable
@@ -20,7 +21,8 @@ CHECKER_REASONS = {
     "checker": "Внутренняя ошибка checker", "unreachable": "Соединение отклонено",
     "identity": "Экземпляр не подтвердил подлинность", "timeout": "Истекло время проверки",
     "transport": "Ошибка связи", "endpoint": "Изменился экземпляр", "secret": "Недоступен ключ проверки",
-
+    "expired": "Истёк общий срок задания", "lease_exhausted": "Исчерпаны попытки после истечения аренды",
+    "worker_exit": "Дочерний процесс проверки завершился досрочно", "put_failed": "Установка не подтверждена",
 }
 
 OPERATIONS = {"put_flag": "Установка", "get_flag": "Сохранность", "check_service": "Доступность"}
@@ -75,6 +77,31 @@ def recent_events(competition, limit=20):
     return sorted(events, key=lambda event: event.when, reverse=True)[:limit]
 
 
+def recovery_queue(jobs, now):
+    """Show unsettled deadlines and attempts even outside the recent journal."""
+    active = jobs.filter(state__in=("running", "pending")).filter(
+        Q(attempts__gt=0) | Q(deadline__lte=now)
+    ).order_by("deadline", "lease_until", "created_at", "pk")
+    rows = list(active.values(
+        "flag__team_service__participation__team__name", "flag__team_service__service__name",
+        "operation", "attempts", "state", "lease_until", "deadline",
+    )[:31])
+    for row in rows[:30]:
+        row["operation_label"] = OPERATIONS[row["operation"]]
+        if row["deadline"] <= now:
+            label = "Срок задания истёк. Worker зафиксирует ошибку."
+        elif row["state"] == "pending":
+            label = "В очереди на повтор."
+        elif row["lease_until"] > now:
+            label = "Задание закреплено за worker."
+        elif row["attempts"] >= MAX_ATTEMPTS:
+            label = "Аренда истекла. Попытки исчерпаны."
+        else:
+            label = "Аренда истекла. Worker может повторить задание."
+        row["recovery_label"] = label
+    return rows[:30], len(rows) > 30
+
+
 def competition_overview(competition):
     game_round = competition.rounds.first()
     team_count = competition.participations.filter(is_active=True).count()
@@ -97,12 +124,13 @@ def competition_overview(competition):
     )
     log = list(jobs.order_by("-created_at", "pk").values(
         "created_at", "finished_at", "flag__team_service__participation__team__name",
-        "flag__team_service__service__name", "operation", "state", "result", "error_code",
+        "flag__team_service__service__name", "operation", "state", "result", "error_code", "attempts",
     )[:30])
     for job in log:
         job["reason"] = CHECKER_REASONS.get(job["error_code"], "Проверка не завершилась штатно" if job["error_code"] else "")
         job["operation_label"] = OPERATIONS[job["operation"]]
         job["state_label"] = JOB_STATES[job["state"]]
+    recovering, more_recovering = recovery_queue(jobs, timezone.now())
     return {
         "competition": competition, "game_round": game_round, "service_rows": service_rows,
         "team_count": team_count, "service_count": len(selected_services), "selected_services": selected_services,
@@ -110,6 +138,7 @@ def competition_overview(competition):
         "start_issue": round_setup_issue(competition, team_count, len(selected_services)),
         "queue": queue, "queue_total": sum(queue.values()),
         "jobs": log, "events": recent_events(competition),
+        "recovering": recovering, "more_recovering": more_recovering, "max_attempts": MAX_ATTEMPTS,
     }
 
 

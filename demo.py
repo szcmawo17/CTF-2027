@@ -1,4 +1,4 @@
-"""Run with the project venv: python demo.py browser | verify | verify-docker | http | docker | docker-status."""
+"""Run a disposable CTF tournament or verify the platform and its worker."""
 import argparse
 import json
 import os
@@ -30,7 +30,7 @@ def demo_instances(directory, *, use_docker):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("mode", choices=("verify", "verify-docker", "http", "docker", "browser", "docker-status"))
+    parser.add_argument("mode", choices=("verify", "verify-docker", "verify-recovery", "http", "docker", "browser", "docker-status"))
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--run-id", type=uuid.UUID, help="Limit docker-status to one demo UUID")
     source.add_argument("--demo-dir", type=Path, help="Compare Docker with a temporary demo database")
@@ -92,6 +92,10 @@ def main():
             call_command("init_checker_key", str(directory / "checker.key"))
             call_command("migrate", interactive=False, verbosity=0)
             with demo_instances(directory, use_docker=(mode == "docker" or args.docker)) as launch:
+                if mode == "verify-recovery":
+                    from competitions.demo_checker_recovery import run_recovery_drill
+                    run_recovery_drill(launch, directory)
+                    return
                 if args.live:
                     from competitions.demo_browser import show_live
                     competition, organizer = start_live(launch, duration=duration)
