@@ -1,16 +1,24 @@
 {% extends "base.html" %}
+{% load static %}
 {% block title %}Игровой цикл — {{ competition.name }}{% endblock %}
 {% block content %}
 <a class="back" href="{% url 'competition_detail' competition.id %}">← {{ competition.name }}</a>
+<div id="game-live" data-running="{{ competition.status }}" data-now="{{ server_time|date:'U' }}">
 <header class="page-head"><p class="kicker">{{ competition.name }} · {{ competition.get_status_display }}</p>
 <h1>{% if game_round %}Раунд {{ game_round.number }}{% else %}Игровой цикл{% endif %}</h1>
+{% if competition.automatic %}
+<p>Серия из {{ competition.round_count }} раундов · {{ competition.get_schedule_state_display }}
+{% if not game_round and competition.starts_at %} · Старт с {{ competition.starts_at|date:"d.m.Y H:i T" }}{% endif %}</p>
+{% endif %}
+{% if submissions_open %}<p>До закрытия приёма <strong data-deadline="{{ game_round.expires_at|date:'U' }}">{{ game_round.expires_at|timeuntil }}</strong></p>{% endif %}
+{% if points %}<p>Ваши очки <strong>{{ points.total }}</strong> · Атака {{ points.attack }} · Защита {{ points.defense }} · Доступность {{ points.availability }}</p>{% endif %}
 {% if game_round %}<div class="actions"><span class="badge {{ game_round.state }}">{{ game_round.get_state_display }}</span><code>{{ game_round.checker_backend|upper }}</code></div>
 <p>Начало <time datetime="{{ game_round.started_at|date:'c' }}">{{ game_round.started_at|date:"d.m.Y H:i T" }}</time> ·
 {% if game_round.finished_at %}Завершён <time datetime="{{ game_round.finished_at|date:'c' }}">{{ game_round.finished_at|date:"d.m.Y H:i T" }}</time>{% else %}Приём до <time datetime="{{ game_round.expires_at|date:'c' }}">{{ game_round.expires_at|date:"d.m.Y H:i T" }}</time>{% endif %}</p>
 <p class="hint">{% if game_round.checker_backend == "http" %}Проверки учебного сервиса выполняет отдельный HTTP-worker.{% else %}Mock-checker проверяет тестовое хранилище.{% endif %}</p>
 {% else %}<p>Раунды ещё не открывались.</p>{% endif %}<div class="actions"><a class="arrow" href="{% url 'game_scoreboard' competition.id %}">Таблица очков →</a>
 {% if organizer %}<a class="arrow" href="{% url 'organizer_overview' competition.id %}">Обзор организатора →</a>{% endif %}</div></header>
-{% if organizer and competition.status == "running" %}<section class="panel"><p class="kicker">Организатор</p><h2>Управление раундом</h2>
+{% if organizer and competition.status == "running" and not competition.automatic %}<section class="panel"><p class="kicker">Организатор</p><h2>Управление раундом</h2>
 {% if game_round.state == "open" %}<form method="post" action="{% url 'game_finish_round' competition.id game_round.id %}">{% csrf_token %}<button>Завершить раунд {{ game_round.number }}</button></form>
 {% elif game_round.state == "checking" %}<p>Идут итоговые проверки. Новый раунд будет доступен после их фиксации.</p>
 {% else %}<form method="post" class="actions" action="{% url 'game_open_round' competition.id %}">{% csrf_token %}<input type="hidden" name="number" value="{{ next_number }}"><label>Проверки <select name="backend"><option value="mock">Mock</option><option value="http">HTTP: подготовленный учебный сервис</option></select></label><button>Открыть раунд {{ next_number }} на 5 минут</button></form>{% endif %}</section>{% endif %}
@@ -26,7 +34,16 @@
 <form method="post" action="{% url 'game_submit_flag' competition.id %}">{% csrf_token %}<label for="flag">Флаг</label><input id="flag" type="password" name="flag" maxlength="69" autocomplete="off" required aria-describedby="flag-limit"><p class="hint" id="flag-limit">До 30 попыток за минуту на всю команду.</p><button>Отправить</button></form>
 {% else %}<p>Приём флагов закрыт.</p>{% endif %}</section>
 <section class="panel"><p class="kicker">Капитан команды</p><h2>Защита сервисов</h2>
-{% for item in defendable %}<form method="post" action="{% url 'game_apply_defense' competition.id item.id %}">{% csrf_token %}<button class="quiet">Применить защиту — {{ item.service.name }}</button></form>{% empty %}<p>{% if player.role == "captain" %}Сейчас нет сервисов, доступных для защиты.{% else %}Применение защиты доступно капитану.{% endif %}</p>{% endfor %}</section>
+{% for item in defendable %}<form method="post" action="{% url 'game_apply_defense' competition.id item.id %}">{% csrf_token %}
+<p id="policy-{{ item.pk }}">{% if item.service.runtime == "training_http" %}Ключи для совместного чтения будут отозваны, выдача новых закроется. Ключи владельцев продолжат работать.{% elif item.service.runtime == "catalog_http" %}Поиск и расчёты продолжат работать через соединение с правом чтения публичного каталога.{% elif item.service.runtime == "release_http" %}Сервис сверит файлы с манифестом и запретит изменения опубликованного архива.{% endif %}</p>
+<button class="quiet" aria-describedby="policy-{{ item.pk }}">Применить защиту — {{ item.service.name }}</button></form>{% empty %}<p>{% if player.role == "captain" %}Сейчас нет сервисов, доступных для защиты.{% else %}Применение защиты доступно капитану.{% endif %}</p>{% endfor %}</section>
 <section class="panel"><h2>Журнал защиты</h2><ul class="ledger">{% for action in defense_history %}<li><strong>{{ action.endpoint.team_service.service.name }}</strong> <span class="badge {{ action.state }}">{{ action.get_state_display }}</span><p>{{ action.requested_at }} · {{ action.captain.user.username }}</p></li>{% empty %}<li class="empty">Действий защиты пока нет.</li>{% endfor %}</ul></section>
 <section class="panel"><h2>Ваши последние захваты</h2><ul class="ledger">{% for capture in captures %}<li>{{ capture.created_at }} <span class="badge OK">+10 очков атаки</span></li>{% empty %}<li class="empty">Успешных захватов пока нет.</li>{% endfor %}</ul></section></div>{% endif %}
+{% if past_results %}
+<section class="panel"><h2>Последние проверки команды</h2>
+<div class="scroll"><table><thead><tr><th>Раунд</th><th>Сервис</th><th>Установка</th><th>Сохранность</th><th>Доступность</th></tr></thead>
+<tbody>{% for row in past_results %}<tr><td>{{ row.flag__round__number }}</td><td>{{ row.flag__team_service__service__name }}</td><td>{{ row.put_status }}</td><td>{{ row.get_status }}</td><td>{{ row.service_status }}</td></tr>{% endfor %}</tbody></table></div></section>
+{% endif %}
+</div>
+{% if competition.status == "running" and competition.automatic %}<script defer src="{% static 'competitions/game-live.js' %}"></script>{% endif %}
 {% endblock %}

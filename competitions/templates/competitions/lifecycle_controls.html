@@ -1,4 +1,10 @@
 <section class="panel" aria-labelledby="lifecycle-heading">
+    {% if competition.automatic %}
+        <p>Автоматическая серия · {{ competition.round_count }} раундов по {{ competition.round_seconds }} с · {{ competition.get_schedule_state_display }}</p>
+        <p>Первый раунд {% if competition.starts_at %}с {{ competition.starts_at|date:"d.m.Y H:i T" }}{% else %}после развёртывания{% endif %}.
+        {% if competition.stop_after_finish %}После финала контейнеры остановятся.{% else %}Остановка по команде организатора.{% endif %}</p>
+        <p>Сигналы за последние 30 с · Worker {% if 'worker' in processes %}на связи{% else %}нет сигнала{% endif %} · Планировщик {% if 'scheduler' in processes %}на связи{% else %}нет сигнала{% endif %}</p>
+    {% endif %}
     {% if setup_editable %}
         <div class="section-title"><h2 id="lifecycle-heading">{% if competition.status == "draft" %}Подготовка соревнования{% else %}Регистрация команд{% endif %}</h2>
             <a href="{% url 'competition_setup' competition.pk %}">Изменить настройки</a>
@@ -22,6 +28,18 @@
                 </form>
             {% endif %}
         {% endif %}
+    {% elif competition.status == "running" and competition.automatic %}
+        <h2 id="lifecycle-heading">Управление серией</h2>
+        <p>Текущий раунд сохранит срок и пройдёт итоговые проверки. Пауза удерживает следующий раунд.</p>
+        {% if competition.schedule_state == "active" %}
+        <form method="post" action="{% url 'competition_transition' competition.pk 'pause' %}">{% csrf_token %}<button>Поставить на паузу</button></form>
+        {% elif competition.schedule_state == "paused" %}
+        <form method="post" action="{% url 'competition_transition' competition.pk 'resume' %}">{% csrf_token %}<button>Возобновить серию</button></form>
+        {% endif %}
+        {% if competition.schedule_state != "ending" %}
+        <details><summary>Досрочное завершение</summary>
+        <form method="post" action="{% url 'competition_transition' competition.pk 'end' %}">{% csrf_token %}<button>Завершить серию после проверок</button></form></details>
+        {% endif %}
     {% elif competition.status == "running" %}
         <h2 id="lifecycle-heading">Завершение соревнования</h2>
         {% if game_round.state == "open" %}<p>Сначала завершите раунд {{ game_round.number }} на игровом экране.</p>
@@ -36,6 +54,12 @@
         {% endif %}
     {% elif competition.status == "finished" %}
         <h2 id="lifecycle-heading">Соревнование завершено</h2>
+        {% if competition.automatic %}
+        <p>Контейнеры · {{ competition.get_shutdown_state_display }}</p>
+        {% if competition.shutdown_state == "keep" or competition.shutdown_state == "review" %}
+        <form method="post" action="{% url 'competition_transition' competition.pk 'stop-instances' %}">{% csrf_token %}<button>Остановить экземпляры</button></form>
+        {% endif %}
+        {% endif %}
         <a href="{% url 'game_scoreboard' competition.pk %}">Открыть итоговый рейтинг</a>
     {% else %}
         <h2 id="lifecycle-heading">{{ competition.get_launch_state_display }}</h2>

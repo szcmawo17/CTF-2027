@@ -101,18 +101,29 @@ def setup_editable(competition):
 
 
 @serialized_mutation
-def save_competition_setup(actor, *, competition_id, name, description, services):
+def save_competition_setup(actor, *, competition_id, name, description, services, automatic=False,
+                           starts_at=None, round_count=3, round_seconds=300, stop_after_finish=False):
     require_organizer(actor)
     if competition_id is None:
         if not actor.has_perm("competitions.add_competition"):
             raise PermissionDenied("Требуется право на создание соревнований.")
-        current = Competition.objects.create(name=name, description=description)
+        current = Competition()
     else:
         current = Competition.objects.get(pk=competition_id)
         if not setup_editable(current):
             raise ValidationError("Настройки закрыты после фиксации состава.")
-        current.name, current.description = name, description
-        current.save(update_fields=["name", "description"])
+    services = list(services)
+    if automatic and any(service.runtime not in service.HTTP_RUNTIMES for service in services):
+        raise ValidationError("Для автоматической серии выберите только HTTP-сервисы.")
+    if automatic and not (round_count and 1 <= round_count <= 1000 and round_seconds and 30 <= round_seconds <= 3600):
+        raise ValidationError("Допустимо 1–1000 раундов по 30–3600 секунд.")
+    current.name, current.description = name, description
+    current.automatic = automatic
+    current.starts_at = starts_at if automatic else None
+    current.round_count = round_count if automatic else 3
+    current.round_seconds = round_seconds if automatic else 300
+    current.stop_after_finish = automatic and stop_after_finish
+    current.save()
     current.services.set(services)
     return current
 
@@ -144,7 +155,9 @@ def _prepare_start(competition, actor, *, for_rounds=False):
             "Запуск уже выполняется или требует проверки. Откройте диагностику в Admin."
         )
 
-    if for_rounds:
+    if current.automatic and any(s.runtime not in s.HTTP_RUNTIMES for s in current.services.all()):
+        raise ValidationError("Автоматический запуск требует HTTP-сервисов.")
+    if for_rounds or current.automatic:
         issue = round_setup_issue(current, current.participations.filter(is_active=True).count(), current.services.count())
         if issue:
             raise ValidationError(issue)
@@ -195,7 +208,9 @@ def _record_launch_result(competition, attempt_id):
     attempt.save(update_fields=["state", "finished_at", "message"])
     current.launch_state = "idle"
     current.status = "running"
-    current.save(update_fields=["launch_state", "status"])
+    if current.automatic:
+        current.schedule_state = "active"
+    current.save(update_fields=["launch_state", "status", "schedule_state"])
     return current
 
 
@@ -248,14 +263,20 @@ def start_competition(competition, actor=None, *, deploy=None, for_rounds=False)
 
 
 @serialized_mutation
-def finish_competition(competition, actor):
+def finish_competition(competition, actor, *, scheduled=False):
     require_organizer(actor)
     current = Competition.objects.get(pk=competition.pk)
+    if current.automatic and not scheduled:
+        raise ValidationError("Завершите серию через управление расписанием.")
     if current.status != "running":
         raise ValidationError("Завершить можно только идущее соревнование.")
     if current.rounds.exclude(state="finished").exists():
         raise ValidationError("Сначала завершите открытый игровой раунд.")
     current.status = "finished"
-    current.save(update_fields=["status"])
+    if current.automatic:
+        current.schedule_state = "complete"
+        if current.stop_after_finish:
+            current.shutdown_state = "pending"
+    current.save(update_fields=["status", "schedule_state", "shutdown_state"])
     competition.status = current.status
     return current

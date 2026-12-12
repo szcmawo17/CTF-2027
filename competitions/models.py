@@ -15,6 +15,28 @@ class Competition(models.Model):
 
     name = models.CharField(max_length=200)
     description = models.TextField()
+    automatic = models.BooleanField(default=False, editable=False)
+    starts_at = models.DateTimeField(null=True, blank=True, editable=False)
+    round_count = models.PositiveIntegerField(default=3, editable=False)
+    round_seconds = models.PositiveIntegerField(default=300, editable=False)
+    stop_after_finish = models.BooleanField(default=False, editable=False)
+    schedule_state = models.CharField(max_length=12, default="idle", editable=False, choices=[
+        ("idle", "Не запущено"), ("active", "Активно"), ("paused", "Пауза между раундами"),
+        ("ending", "Завершение после проверок"), ("complete", "Завершено"),
+    ])
+    shutdown_state = models.CharField(max_length=12, default="keep", editable=False, choices=[
+        ("keep", "Сохранить экземпляры"), ("pending", "Ожидается остановка"),
+        ("review", "Проверьте экземпляры"), ("stopped", "Остановлены"), ("removed", "Ресурсы удалены"),
+    ])
+
+    class Meta:
+        constraints = [
+            models.CheckConstraint(condition=Q(round_count__range=(1, 1000), round_seconds__range=(30, 3600)),
+                                   name="competition_round_limits"),
+            models.CheckConstraint(condition=Q(schedule_state="idle") | Q(automatic=True, status="running",
+                schedule_state__in=["active", "paused", "ending"]) | Q(automatic=True, status="finished",
+                schedule_state="complete"), name="valid_schedule_stage"),
+        ]
 
     status = models.CharField(
         max_length=20,
@@ -55,6 +77,11 @@ class Competition(models.Model):
 
     def __str__(self):
         return self.name
+
+
+class ProcessHeartbeat(models.Model):
+    name = models.CharField(max_length=16, primary_key=True)
+    seen_at = models.DateTimeField()
 
 
 class CompetitionLaunchAttempt(models.Model):

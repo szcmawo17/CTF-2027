@@ -27,7 +27,7 @@ class Command(BaseCommand):
                 if current_thread() is main_thread():
                     for sig in (signal.SIGINT, signal.SIGTERM):
                         previous[sig] = signal.signal(sig, lambda *_: stop.set())
-                count = serve_queue(stop, interval=options["poll_seconds"], limit=limit)
+                count = serve_queue(stop, interval=options["poll_seconds"], limit=limit, report_progress=True)
             else:
                 for _ in range(limit or 1):
                     if not run_one():

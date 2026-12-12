@@ -42,10 +42,12 @@ def player_for(competition, actor):
 
 @sensitive_variables()
 @serialized_mutation
-def open_round(competition, actor, *, number, duration=300, backend="mock"):
+def open_round(competition, actor, *, number, duration=300, backend="mock", scheduled=False):
     require_organizer(actor)
     current = Competition.objects.get(pk=competition.pk)
     require_running(current)
+    if current.automatic and not scheduled:
+        raise ValidationError("Открытием раундов управляет расписание.")
     if backend not in ("mock", "http"):
         raise ValidationError("Неизвестный checker backend.")
     if not current.roster_frozen_at:
@@ -96,6 +98,8 @@ def finish_round(game_round, actor):
     require_organizer(actor)
     current = Round.objects.select_related("competition").get(pk=game_round.pk)
     require_running(current.competition)
+    if current.competition.automatic:
+        raise ValidationError("Автоматический раунд закроется по истечении времени.")
     if current.state != "open":
         raise ValidationError("Завершённый раунд нельзя изменить или завершить повторно.")
     if current.checker_backend == "http":

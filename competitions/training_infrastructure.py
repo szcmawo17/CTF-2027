@@ -110,6 +110,15 @@ def deploy_training_service(service):
     token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
     client = get_docker_client()
     try:
+        if service.participation.competition.automatic:
+            from .managed_instances import launch_instance
+            if service.container_id or endpoint.container_id:
+                raise ValidationError("Требуется сверка экземпляра с предыдущим запуском.")
+            image = client.images.get(RUNTIME_IMAGES[service.service.runtime])
+            container, port = launch_instance(client, image.id, service, endpoint, token)
+            service.container_id, service.host_port = container.id, port
+            _record(service, endpoint, container.id, port)
+            return container
         if service.container_id:
             # Missing/replaced instances require launch review, never recreation.
             container = client.containers.get(service.container_id)

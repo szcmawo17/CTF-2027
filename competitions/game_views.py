@@ -24,7 +24,10 @@ from .views import game_navigation
 def organizer_overview(request, competition_id):
     require_organizer(request.user)
     competition = get_object_or_404(Competition, pk=competition_id)
-    return render(request, "competitions/organizer.html", competition_overview(competition))
+    from .scheduler import recent_processes
+    return render(request, "competitions/organizer.html", {
+        **competition_overview(competition), "processes": recent_processes(),
+    })
 
 
 @login_required
@@ -47,7 +50,13 @@ def game_detail(request, competition_id):
     endpoints = ()
     defendable = ()
     history = ()
+    past_results = ()
+    points = None
     if player:
+        points = next((row for row in ranked_scoreboard(competition) if row["team"].pk == player.participation.team_id), None)
+        past_results = CheckerRun.objects.filter(flag__team_service__participation=player.participation,
+            flag__round__state="finished").order_by("-flag__round__number", "flag__team_service_id").values(
+                "flag__round__number", "flag__team_service__service__name", "put_status", "get_status", "service_status")[:30]
         history = DefenseAction.objects.filter(endpoint__team_service__participation=player.participation
             ).select_related("endpoint__team_service__service", "captain__user").order_by("-pk")[:20]
         if competition.status == "running":
@@ -64,6 +73,7 @@ def game_detail(request, competition_id):
     return render(request, "competitions/game.html", {
         "competition": competition, "game_round": game_round, "organizer": organizer,
         "player": player, "own_results": own_results,
+        "points": points, "past_results": past_results, "server_time": timezone.now(),
         "endpoints": endpoints, "defendable": defendable, "defense_history": history,
         "next_number": game_round.number + 1 if game_round else 1,
         "submissions_open": (

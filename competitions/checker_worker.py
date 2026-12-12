@@ -47,12 +47,17 @@ def run_one():
     return True
 
 
-def serve_queue(stop, *, interval=1, on_idle=None, limit=None):
+def serve_queue(stop, *, interval=1, on_idle=None, limit=None, report_progress=False):
     """Continue across empty queues and later rounds. Stop between claimed jobs."""
     count = 0
+    last_report = None
     while not stop.is_set() and (limit is None or count < limit):
         close_old_connections()
         try:
+            if report_progress and (last_report is None or (timezone.now() - last_report).total_seconds() >= 5):
+                from .scheduler import heartbeat
+                heartbeat("worker")
+                last_report = timezone.now()
             due = Round.objects.filter(checker_backend="http", competition__status="running").filter(
                 Q(state="checking") | Q(state="open", expires_at__lte=timezone.now()))
             worked = (CheckerJob.objects.filter(state__in=("pending", "running")).exists() or due.exists()) and run_one()

@@ -70,8 +70,16 @@ def competition_transition(request, competition_id, operation):
             open_registration(competition, request.user)
             message = "Регистрация открыта. Капитаны могут заявить свои команды."
         elif operation == "start":
-            start_competition(competition, request.user, for_rounds=True)
-            message = "Соревнование запущено. Можно открыть первый раунд."
+            started = start_competition(competition, request.user, for_rounds=True)
+            message = "Расписание запущено." if started.automatic else "Соревнование запущено. Можно открыть первый раунд."
+        elif operation in ("pause", "resume", "end"):
+            from .scheduler import control_series
+            control_series(competition, request.user, operation)
+            message = "Расписание обновлено."
+        elif operation == "stop-instances":
+            from .managed_instances import request_stop
+            request_stop(competition, request.user)
+            message = "Остановка передана планировщику."
         elif operation == "finish":
             finish_competition(competition, request.user)
             message = "Соревнование завершено. Итоговый рейтинг опубликован."
