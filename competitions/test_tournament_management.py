@@ -19,8 +19,9 @@ from django.db import OperationalError, connections
 from django.urls import reverse
 from django.utils import timezone
 
-from .demo_round import localhost_instances, provision_demo_service
-from .models import CheckerJob, Competition, Service, TeamService
+from .demo_round import localhost_instances, provision_demo_service, verify_private_storage
+from .game_services import audit_scores
+from .models import CheckerJob, Competition, ScoreEvent, Service, TeamService
 from .services import save_competition_setup
 from .test_lifecycle import LifecycleFixtures
 
@@ -156,6 +157,37 @@ def watching_worker():
 
 
 class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
+    def change_archive_fixture(self, directory, archive, *, dockerized, restore):
+        # Only the test operator can alter the synthetic file. No service route
+        # accepts repair commands, a database path, or replacement bytes.
+        damage = "UPDATE releases SET body=? WHERE name='field-guide.txt'"
+        if not dockerized:
+            from training_service.releases import restore_archive
+            path = directory / f"{archive.checker_endpoint.instance_id}.sqlite3"
+            if restore:
+                self.assertEqual(restore_archive(path), 1)
+            else:
+                with closing(sqlite3.connect(path)) as db, db:
+                    self.assertEqual(db.execute(damage, (b"changed fixture",)).rowcount, 1)
+            return
+
+        import docker
+        from .demo_inventory import LOCAL_ENGINE, RUN_FILE, RUN_LABEL, demo_instance_name
+        run = (directory / RUN_FILE).read_text(encoding="ascii").strip()
+        with closing(docker.DockerClient(base_url=LOCAL_ENGINE)) as client:
+            container = client.containers.get(archive.container_id)
+            self.assertEqual(container.name, demo_instance_name(run, archive.pk))
+            self.assertEqual(container.labels[RUN_LABEL], run)
+            self.assertEqual(container.labels["ctf.checker_instance"], str(archive.checker_endpoint.instance_id))
+            self.assertEqual(container.labels["ctf.runtime"], "release_http")
+            if restore:
+                command = ["python", "-m", "training_service.releases", "restore"]
+            else:
+                command = ["python", "-c", "import sqlite3,sys; db=sqlite3.connect('/data/notes.sqlite3'); "
+                           "assert db.execute(sys.argv[1], (b'changed fixture',)).rowcount == 1; db.commit()", damage]
+            result = container.exec_run(command, user="10001:10001")
+            self.assertEqual(result.exit_code, 0, "Disposable archive fixture operation failed")
+
     def role_client(self, user):
         client = Client(enforce_csrf_checks=True)
         client.force_login(user)
@@ -229,21 +261,21 @@ class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
                         self.assertContains(red_page, address)
                     else:
                         self.assertNotContains(red_page, address)
-                experiment = instances is localhost_instances
+                verify_private_storage(provisioned)
                 archive = provisioned.get(service=releases, participation__team=self.blue)
-                rounds = 3 if experiment else 2
                 with watching_worker() as until:
-                    for number in range(1, rounds + 1):
+                    for number in range(1, 4):
                         if number == 2:
                             for service in provisioned.filter(participation__team=self.red):
                                 defense = reverse("game_apply_defense", args=[c.pk, service.pk])
                                 self.submit(red, defense)
                                 self.assertTrue(service.checker_endpoint.defense_actions.filter(state="confirmed").exists())
-                        if experiment and number in (2, 3):
-                            archive_db = directory / f"{archive.checker_endpoint.instance_id}.sqlite3"
-                            content = b"changed fixture" if number == 2 else b"Field guide, edition 1\n"
-                            with closing(sqlite3.connect(archive_db)) as db, db:
-                                db.execute("UPDATE releases SET body=? WHERE name='field-guide.txt'", (content,))
+                        if number in (2, 3):
+                            self.change_archive_fixture(directory, archive, dockerized=instances is not localhost_instances,
+                                                        restore=number == 3)
+                        if number == 3:
+                            self.submit(blue, reverse("game_apply_defense", args=[c.pk, archive.pk]))
+                            self.assertTrue(archive.checker_endpoint.defense_actions.filter(state="confirmed").exists())
                         self.submit(organizer, reverse("game_open_round", args=[c.pk]), {"number": number, "backend": "http"})
                         current = c.rounds.get(number=number)
                         until(lambda: current.flags.filter(state="installed").count() == 6)
@@ -254,22 +286,27 @@ class TournamentWebFlowTests(LifecycleFixtures, TransactionTestCase):
                         self.submit(organizer, reverse("game_finish_round", args=[c.pk, current.pk]))
                         until(lambda: c.rounds.filter(pk=current.pk, state="finished").exists())
                         jobs = CheckerJob.objects.filter(flag__round=current, state="done")
-                        damaged = experiment and number == 2
+                        damaged = number == 2
+                        self.assertEqual(jobs.count(), 18)
+                        self.assertEqual(jobs.filter(operation="get_flag", result="OK").count(), 6)
                         self.assertEqual(jobs.filter(result="OK").count(), 17 if damaged else 18)
                         if damaged:
                             failure = jobs.get(result="MUMBLE")
                             self.assertEqual((failure.flag.team_service_id, failure.operation, failure.error_code),
                                              (archive.pk, "check_service", "manifest"))
-                            self.assertEqual(jobs.filter(operation="get_flag", result="OK").count(), 6)
+                        events = ScoreEvent.objects.filter(flag__round=current)
+                        self.assertEqual(events.filter(kind="availability", points=1).count(), 6 - int(damaged))
+                        self.assertEqual(events.filter(kind="defense", points=10).count(), 6)
+                        self.assertTrue(audit_scores(c)["ok"])
                         totals = {row["team"].name: row["total"] for row in public.get(scores).context["rows"]}
-                        self.assertEqual(totals, {"Red": 33 * number, "Blue": 33 * number - int(experiment and number >= 2)})
+                        self.assertEqual(totals, {"Red": 33 * number, "Blue": 33 * number - int(number >= 2)})
                 self.assertContains(organizer.get(overview), action("finish"))
                 self.submit(organizer, action("finish"))
                 self.assertEqual(provisioned.count(), 6)
                 ranking = public.get(scores)
                 self.assertContains(ranking, "Итоговый")
                 self.assertCountEqual([(r["team"].name, r["rank"], r["total"]) for r in ranking.context["rows"]],
-                                      ([("Blue", 2, 98), ("Red", 1, 99)] if experiment else [("Blue", 1, 66), ("Red", 1, 66)]))
+                                      [("Blue", 2, 98), ("Red", 1, 99)])
                 self.assertContains(red.get(reverse("profile")), scores)
 
     @skipUnless(os.environ.get("CTF_RUN_HTTP_INTEGRATION") == "1", "opt-in localhost services")

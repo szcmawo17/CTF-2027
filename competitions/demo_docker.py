@@ -34,7 +34,7 @@ def build_image(client, run, tag):
         with tarfile.open(fileobj=context, mode="w") as archive:
             for name in ("Dockerfile", "requirements.txt", "__init__.py", "app.py", "defense_protocol.py",
                          "storefront.py", "memos.py", "releases.py", "storage.py", "templates/catalog.html", "templates/notes.html",
-                         "templates/memos.html", "templates/releases.html"):
+                         "templates/memos.html", "templates/releases.html", "static/team-service.css"):
                 archive.add(source / name, arcname=name, recursive=False)
         context.seek(0)
         image, _ = client.images.build(fileobj=context, custom_context=True, tag=tag, labels={RUN_LABEL: run},

@@ -8,22 +8,34 @@ a{color:#215b44}h1{line-height:1.15}input,button{font:inherit;padding:.45rem;max
 button{background:#25543b;color:white;border:0;border-radius:.25rem;padding:.5rem 1rem;cursor:pointer}
 ul{list-style:none;padding:0}li{display:flex;align-items:center;gap:1rem;border-bottom:1px solid #aeb9aa;padding:.85rem 0}
 .scroll{overflow-x:auto}table{border-collapse:collapse;width:100%;background:#fff}td,th{padding:.75rem;text-align:left;border-bottom:1px solid #ccc}
-</style>
-<main><header><a href="{{ url_for('storefront.index') }}">Catalog</a></header><h1>{{ title }}</h1>
+</style><link rel="stylesheet" href="{{ url_for('static', filename='team-service.css') }}">
+<main><header><a href="{{ url_for('storefront.index') }}">Catalog</a> · Снаряжение</header><h1>{{ title }}</h1>
 {% if query is defined %}
 <form action="{{ url_for('storefront.index') }}"><label>Название товара <input type="search" name="q" maxlength="80" value="{{ query }}"></label> <button>Найти</button></form>
+{% if protected is defined %}<p>Доступ витрины: {% if protected %}SQLite разрешает только чтение таблиц каталога.{% else %}поиск по публичному списку товаров.{% endif %}</p>{% endif %}
 {% endif %}
 {% if error %}<p role="alert">{{ error }}</p>{% endif %}
 {% if names is defined %}
 {% if names %}<form action="{{ url_for('storefront.compare') }}">
 <ul>{% for name in names %}<li>{% if names|length > 1 %}<input type="checkbox" name="name" value="{{ name }}" aria-label="Сравнить {{ name }}">{% endif %}<a href="{{ url_for('storefront.product', name=name) }}">{{ name }}</a></li>{% endfor %}</ul>
-{% if names|length > 1 %}<p>Отметьте два или три товара для сравнения.</p><button>Сравнить</button>{% endif %}
+{% if names|length > 1 %}<p>Отметьте два или три товара, чтобы сравнить характеристики и рассчитать вес комплекта.</p><button>Сравнить</button>{% endif %}
 </form>{% else %}<p>Товары не найдены.</p>{% endif %}
 {% endif %}
 {% if rows %}<div class="scroll"><table>
 <thead><tr><th scope="col">Характеристика</th>{% for name, spec in rows %}<th scope="col">{{ name }}</th>{% endfor %}</tr></thead>
 <tbody>{% for label in ('Категория', 'Описание', 'Формат', 'Вес') %}{% set i=loop.index0 %}
 <tr><th scope="row">{{ label }}</th>{% for name, spec in rows %}<td>{{ spec[i] if spec else 'Нет данных' }}{% if spec and i == 3 %} г{% endif %}</td>{% endfor %}</tr>{% endfor %}</tbody>
-</table></div>{% if grams is defined and grams is not none %}<p>Общий вес комплекта <output>{{ grams }} г</output></p>{% endif %}{% endif %}
+</table></div>{% endif %}
+{% if counts is defined %}
+<section><h2>Вес комплекта</h2>
+<form method="get" action="{{ url_for('storefront.compare') }}">
+{% for name, spec in rows %}<p><input type="hidden" name="name" value="{{ name }}"><label>{{ name }}, шт.
+<input type="number" name="qty" required min="1" max="99" value="{{ counts[loop.index0] }}"></label></p>{% endfor %}
+<p><label>Допустимый вес, г <input type="number" name="limit" min="1" max="50000" value="{{ capacity|default('', true) }}"></label></p>
+<button>Пересчитать</button></form>
+{% if grams is defined and grams is not none %}<p>Общий вес комплекта <output>{{ grams }} г</output></p>
+{% if balance is not none %}<p>{% if balance >= 0 %}Запас веса <output>{{ balance }} г</output>{% else %}Перевес <output>{{ -balance }} г</output>{% endif %}</p>{% endif %}
+{% elif not error %}<p>У одного из товаров пока не указан вес.</p>{% endif %}
+</section>{% endif %}
 {% if query is undefined or query %}<p><a href="{{ url_for('storefront.index') }}">Все товары</a></p>{% endif %}
 </main></html>

@@ -1,7 +1,10 @@
 <!doctype html>
-<html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>{{ entry[0] if entry else 'Public notes' }} · Notes</title>
-<style>body{max-width:48rem;margin:3rem auto;padding:0 1rem;color:#20352c;background:#faf9f2;font:1.1rem/1.6 system-ui}a{color:#215b44}article{padding:1rem;border-block:1px solid #aeb9aa}</style>
-<main>{% if entry %}<a href="{{ url_for('notebook') }}">All notes</a>
-<h1>{{ entry[0] }}</h1><article>{{ entry[1] }}</article>
-{% else %}<h1>Public notes</h1><p><a href="/memos">Личный блокнот</a></p><ul>{% for key, title in entries %}<li><a href="{{ url_for('read_note', record_id=key) }}">{{ title }}</a></li>{% endfor %}</ul>{% endif %}</main></html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<title>{{ entry[0] if entry else 'Публичные заметки' }} · Notes</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='team-service.css') }}"></head>
+<body><main><nav>{% if entry %}<a href="{{ url_for('notebook') }}">Публичные заметки</a> · {% endif %}
+<a href="{{ url_for('memos.home') }}">Личный блокнот</a></nav>
+{% if entry %}<h1>{{ entry[0] }}</h1><article>{{ entry[1] }}</article>
+{% else %}<header><h1>Публичные заметки</h1><p>Здесь собраны открытые записи команды. Свои записи можно создать в личном блокноте.</p></header>
+<ul>{% for key, title in entries %}<li><a href="{{ url_for('read_note', record_id=key) }}">{{ title }}</a></li>{% endfor %}</ul>
+{% endif %}</main></body></html>

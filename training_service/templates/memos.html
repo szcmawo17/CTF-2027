@@ -1,9 +1,53 @@
-<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Личный блокнот · Notes</title><style>body{max-width:42rem;margin:2rem auto;padding:0 1rem;font:1rem/1.6 system-ui;color:#20352c}form,label{display:grid;gap:.5rem}form{margin:1rem 0}textarea,input,button{padding:.5rem;font:inherit}code,article{overflow-wrap:anywhere;white-space:pre-wrap}</style>
-<main><a href="/">Публичные заметки</a><h1>Личный блокнот</h1>
-<p>Запись хранится 30 минут. Любой, кому вы передадите ключ, сможет прочитать или удалить её.</p>
-{% if error %}<p role="alert">{{ error }}</p>{% endif %}{% if key %}<p>Сохраните ключ записи</p><code>{{ key }}</code>{% endif %}
-{% if body %}<article>{{ body }}</article>{% endif %}{% if deleted %}<p>Запись удалена.</p>{% endif %}
-<form method="post" action="/memos/save"><label>Новая запись<textarea name="body" required maxlength="500"></textarea></label><button>Сохранить</button></form>
-<form method="post" action="/memos/read"><label>Ключ записи<input name="key" type="password" required maxlength="64" autocomplete="off"></label>
-<button>Прочитать</button><button formaction="/memos/delete">Удалить</button></form></main></html>
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Личный блокнот · Notes</title>
+  <style>
+    form{display:grid;gap:.65rem;margin:1rem 0}label{display:grid;gap:.25rem}
+    textarea{resize:vertical;font:inherit}code,article{overflow-wrap:anywhere;white-space:pre-wrap}
+    .memo-actions{display:flex;gap:.5rem;flex-wrap:wrap}
+  </style>
+  <link rel="stylesheet" href="{{ url_for('static', filename='team-service.css') }}">
+</head>
+<body><main>
+  <nav><a href="{{ url_for('notebook') }}">Публичные заметки</a></nav>
+  <header><h1>Личный блокнот</h1>
+    <p>Записи доступны по ключу в течение 30 минут с момента создания.</p>
+  </header>
+  {% if error %}<p role="alert">{{ error }}</p>{% endif %}
+  {% if key %}<section><h2>Запись создана</h2>
+    <p>Сохраните ключ владельца. Он показывается один раз и позволяет изменять и удалять запись.</p>
+    <code>{{ key }}</code></section>{% endif %}
+  {% if reader_key %}<section><h2>Ключ для чтения</h2>
+    <p>Передайте этот ключ читателю. Предыдущий ключ для чтения уже отозван.</p>
+    <code>{{ reader_key }}</code></section>{% endif %}
+  {% if body %}<section><h2>Текст записи</h2><article>{{ body }}</article></section>{% endif %}
+  {% if updated %}<p role="status">Изменения сохранены. Срок хранения прежний.</p>{% endif %}
+  {% if deleted %}<p role="status">Запись удалена.</p>{% endif %}
+  {% if revoked %}<p role="status">Доступ по ключу читателя закрыт.</p>{% endif %}
+  <section><h2>Создать запись</h2>
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('memos.edit', action='save') }}">
+      {# A browser counts UTF-16 units; the server counts Unicode code points. #}
+      <label>Текст, до 500 символов<textarea name="body" required maxlength="1000" rows="3"></textarea></label>
+      <button>Сохранить запись</button>
+    </form>
+  </section>
+  <section><h2>Открыть запись</h2>
+    <p>{% if owner_only %}Капитан включил защиту. Читать записи могут только владельцы. Ранее выданные ключи читателей отозваны.
+    {% else %}Владелец может выдать один отдельный ключ для чтения. Такой ключ можно заменить или отозвать.{% endif %}</p>
+    <form method="post" enctype="multipart/form-data" action="{{ url_for('memos.edit', action='read') }}">
+      <label>Ключ записи<input name="key" type="password" required minlength="64" maxlength="64" autocomplete="off"></label>
+      <div class="memo-actions"><button>Прочитать</button></div>
+      <label>Новый текст для изменения<textarea name="body" maxlength="1000" rows="3"></textarea></label>
+      <div class="memo-actions">
+        <button formaction="{{ url_for('memos.edit', action='update') }}">Сохранить изменения</button>
+        {% if not owner_only %}
+        <button formaction="{{ url_for('memos.edit', action='share') }}">Выдать ключ для чтения</button>
+        <button formaction="{{ url_for('memos.edit', action='revoke') }}">Отозвать ключ читателя</button>
+        {% endif %}
+        <button formaction="{{ url_for('memos.edit', action='delete') }}">Удалить запись</button>
+      </div>
+    </form>
+  </section>
+</main></body></html>

@@ -7,18 +7,12 @@ import sqlite3
 import time
 import uuid
 from contextlib import closing, contextmanager
-from itertools import islice
 from pathlib import Path
-from string import ascii_lowercase, ascii_uppercase
 
 from flask import Flask, jsonify, render_template, request
 
 from training_service.defense_protocol import proof
 from training_service.storage import public_reader
-
-# Match SQLite's built-in lower() for literal searches in either mode.
-ASCII_LOWER = str.maketrans(ascii_uppercase, ascii_lowercase)
-
 
 def create_app(*, database, token, instance_id, runtime="training_http"):
     if runtime not in ("training_http", "catalog_http", "release_http"):
@@ -35,10 +29,8 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             db.execute("CREATE TABLE IF NOT EXISTS public_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO public_notes VALUES (0, ?, ?)", ("Field notes", "Welcome to Notes"))
         if runtime == "catalog_http":
-            db.execute("CREATE TABLE IF NOT EXISTS products (name TEXT PRIMARY KEY)")
-            db.executemany("INSERT OR IGNORE INTO products VALUES (?)", [
-                ("Atlas",), ("Engineer's notebook",), ("Pocket compass",),
-            ])
+            from training_service.storefront import initialize_catalog, search_catalog, storefront
+            initialize_catalog(db)
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=2048, DEBUG=False)
 
@@ -102,7 +94,7 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
     def health():
         with connect() as db:
             db.execute("SELECT count(*) FROM notes").fetchone()
-            if runtime == "catalog_http" and not catalog_search("Atlas"):
+            if runtime == "catalog_http" and not search_catalog(path, "Atlas")[0]:
                 return jsonify(healthy=False)
         return jsonify(healthy=True)
 
@@ -115,6 +107,8 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
                 or not hmac.compare_digest(proof(token, "apply", instance, runtime, nonce), signature)):
             return jsonify(error="unauthorized"), 403
         with connect() as db:
+            if runtime == "training_http":
+                db.execute("DELETE FROM memo_readers")
             if runtime == "release_http":
                 from training_service.releases import seal_archive
                 if not seal_archive(db):
@@ -123,30 +117,9 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
         # The transaction has committed before the confirmation is signed.
         return jsonify(proof=proof(token, "confirmed", instance, runtime, nonce))
 
-    def catalog_search(query):
-        with public_reader(path) as (db, protected):
-            if not protected:
-                # The initial teaching mode searches only the public catalog in Python.
-                products = db.execute("SELECT name FROM products ORDER BY name")
-                term = query.translate(ASCII_LOWER)
-                matches = (name for name, in products if term in name.translate(ASCII_LOWER))
-                return list(islice(matches, 30))
-
-            rows = db.execute("SELECT name FROM products WHERE instr(lower(name), lower(?)) > 0 "
-                              "ORDER BY name LIMIT 30", (query,)).fetchall()
-        return [name for name, in rows]
-
-    @app.get("/catalog")
-    def catalog():
-        if runtime != "catalog_http":
-            return jsonify(error="missing"), 404
-        query = request.args.get("q", "")
-        if len(query) > 80:
-            return jsonify(error="invalid"), 400
-        return jsonify(products=catalog_search(query))
-
     if runtime == "training_http":
-        from training_service.memos import memos
+        from training_service.memos import MEMO_REQUEST_LIMIT, memos
+        app.config["MEMO_REQUEST_LIMIT"] = MEMO_REQUEST_LIMIT
         app.register_blueprint(memos(path))
 
         def public_page(record_id=None):
@@ -175,8 +148,11 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             return jsonify(value=row[1]) if row else (jsonify(error="missing"), 404)
 
     if runtime == "catalog_http":
-        from training_service.storefront import storefront
-        app.register_blueprint(storefront(path, catalog_search))
+        app.register_blueprint(storefront(path))
+    else:
+        @app.get("/catalog")
+        def catalog_unavailable():
+            return jsonify(error="missing"), 404
     if runtime == "release_http":
         from training_service.releases import releases
         app.register_blueprint(releases(path))
@@ -187,7 +163,8 @@ def main():
     from waitress import serve
     app = create_app(database="/data/notes.sqlite3", token=os.environ["CHECKER_TOKEN"],
                      instance_id=os.environ["CHECKER_INSTANCE"], runtime=os.environ.get("TRAINING_RUNTIME", "training_http"))
-    serve(app, host="0.0.0.0", port=5000, threads=4, max_request_body_size=2048, channel_timeout=10)
+    request_limit = app.config.get("MEMO_REQUEST_LIMIT", app.config["MAX_CONTENT_LENGTH"])
+    serve(app, host="0.0.0.0", port=5000, threads=4, max_request_body_size=request_limit, channel_timeout=10)
 
 
 if __name__ == "__main__":
