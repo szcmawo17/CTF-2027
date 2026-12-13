@@ -1,3 +1,4 @@
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
@@ -11,7 +12,7 @@ from django.views.decorators.http import require_GET, require_POST
 
 from .game_services import finish_round, open_round, player_for, submit_flag
 from .defense_services import apply_defense
-from .models import CheckerRun, Competition, DefenseAction, Round, Service
+from .models import CheckerRun, Competition, DefenseAction, ProcessHeartbeat, Round, Service
 from .organizer import competition_overview
 from .services import is_organizer, require_organizer
 from .standings import ranked_scoreboard
@@ -20,14 +21,20 @@ from .views import game_navigation
 
 @login_required
 @require_GET
-@transaction.atomic
 def organizer_overview(request, competition_id):
     require_organizer(request.user)
-    competition = get_object_or_404(Competition, pk=competition_id)
+    from .managed_instances import docker_summary
     from .scheduler import recent_processes
-    return render(request, "competitions/organizer.html", {
-        **competition_overview(competition), "processes": recent_processes(),
-    })
+    with transaction.atomic():
+        competition = get_object_or_404(Competition, pk=competition_id)
+        context = competition_overview(competition)
+        context["processes"] = recent_processes()
+        context["seen"] = dict(ProcessHeartbeat.objects.values_list("name", "seen_at"))
+    context["inspect_engine"] = getattr(settings, "MANAGED_ACCESS", False) or request.GET.get("inspect") == "1"
+    if context["inspect_engine"]:
+        context["engine"] = docker_summary(competition)
+    context["snapshot_time"] = timezone.now()
+    return render(request, "competitions/organizer.html", context)
 
 
 @login_required
@@ -63,7 +70,7 @@ def game_detail(request, competition_id):
             endpoints = player.participation.services.filter(
                 service__runtime__in=Service.HTTP_RUNTIMES, status="running", host_port__range=(1024, 65535),
                 checker_endpoint__port=F("host_port"), checker_endpoint__container_id=F("container_id"),
-            ).exclude(container_id="").values("service__name", "host_port").order_by("service__name", "pk")
+            ).exclude(container_id="").values("pk", "service__name", "host_port").order_by("service__name", "pk")
         if player.role == "captain" and competition.status == "running":
             confirmed = DefenseAction.objects.filter(endpoint__team_service=OuterRef("pk"),
                 instance_id=OuterRef("checker_endpoint__instance_id"), state="confirmed")
@@ -73,6 +80,7 @@ def game_detail(request, competition_id):
     return render(request, "competitions/game.html", {
         "competition": competition, "game_round": game_round, "organizer": organizer,
         "player": player, "own_results": own_results,
+        "managed_access": getattr(settings, "MANAGED_ACCESS", False),
         "points": points, "past_results": past_results, "server_time": timezone.now(),
         "endpoints": endpoints, "defendable": defendable, "defense_history": history,
         "next_number": game_round.number + 1 if game_round else 1,

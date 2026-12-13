@@ -43,6 +43,19 @@
 {% include 'competitions/lifecycle_controls.html' %}
 
 <section class="panel">
+  <h2>Состояние платформы</h2>
+  <p>Django сформировал обзор {{ snapshot_time|date:"d.m.Y H:i:s T" }}.</p>
+  <p>Последняя активность worker · {{ seen.worker|date:"d.m.Y H:i:s"|default:"нет данных" }}.
+    Планировщик · {{ seen.scheduler|date:"d.m.Y H:i:s"|default:"нет данных" }}.</p>
+  {% if inspect_engine %}
+    {% if engine %}<p>Docker отвечает.{% if engine.running != None %} Подтверждено работающих экземпляров по меткам · {{ engine.running }}.{% endif %}</p>
+    {% else %}<p>Состояние Docker подтвердить не удалось.</p>{% endif %}
+  {% endif %}
+  <a href="?inspect=1">Обновить и проверить Docker</a>
+  {% if overdue %}<p role="alert">Заданий с истёкшим сроком в очереди · {{ overdue }}</p>{% endif %}
+</section>
+
+<section class="panel">
   <div class="section-title"><h2>Очередь HTTP-проверок{% if game_round %} · раунд {{ game_round.number }}{% endif %}</h2></div>
   <dl class="overview-counts queue-counts">
     <div><dt>Всего заданий</dt><dd>{{ queue_total }}</dd></div>

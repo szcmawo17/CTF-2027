@@ -1,6 +1,7 @@
 """Provision only the fixed teaching image; reuse existing launch audit policy."""
 import secrets
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import connection
 from django.views.decorators.debug import sensitive_variables
@@ -14,6 +15,8 @@ CATALOG_IMAGE = "ctf-training-catalog:local"
 
 
 RUNTIME_IMAGES = {"training_http": IMAGE, "catalog_http": CATALOG_IMAGE, "release_http": "ctf-training-releases:local"}
+if getattr(settings, "TRAINING_IMAGE", ""):
+    RUNTIME_IMAGES = dict.fromkeys(RUNTIME_IMAGES, settings.TRAINING_IMAGE)
 
 
 def container_options(service, endpoint, token, *, volume=None):

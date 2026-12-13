@@ -16,14 +16,18 @@ from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-if os.environ.get("DJANGO_SETTINGS_MODULE") != "config.demo_settings":
+if os.environ.get("DJANGO_SETTINGS_MODULE") not in ("config.demo_settings", "config.local_settings"):
     load_dotenv(BASE_DIR / ".env")
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
+if os.environ.get("DJANGO_SETTINGS_MODULE") == "config.local_settings":
+    from .local_storage import load_keys
+    SECRET_KEY = load_keys()
+else:
+    SECRET_KEY = os.environ["DJANGO_SECRET_KEY"]
 
 # SECURITY WARNING: don't run with debug turned on in production!
 DEBUG = True
@@ -46,6 +50,7 @@ INSTALLED_APPS = [
 ]
 
 MIDDLEWARE = [
+    'config.local_access.LoopbackOnly',
     'django.middleware.security.SecurityMiddleware',
     'django.contrib.sessions.middleware.SessionMiddleware',
     'django.middleware.common.CommonMiddleware',
@@ -121,6 +126,7 @@ USE_TZ = True
 # https://docs.djangoproject.com/en/6.1/howto/static-files/
 
 STATIC_URL = 'static/'
+STATICFILES_DIRS = [("team-app", BASE_DIR / "training_service" / "static")]
 
 
 # Email

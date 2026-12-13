@@ -1,9 +1,17 @@
+import os
+
 import docker
+from django.conf import settings
 
 from .models import TeamService
 
 
+LOCAL_ENGINE = "npipe:////./pipe/docker_engine" if os.name == "nt" else "unix:///var/run/docker.sock"
+
+
 def get_docker_client():
+    if getattr(settings, "MANAGED_ACCESS", False):
+        return docker.DockerClient(base_url=LOCAL_ENGINE, timeout=15)
     return docker.from_env()
 
 def validate_container_ports(container):

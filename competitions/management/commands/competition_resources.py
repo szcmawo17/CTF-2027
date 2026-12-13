@@ -1,10 +1,14 @@
 from contextlib import closing
 
 import docker
+from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from requests.exceptions import RequestException
 from django.core.management.base import BaseCommand, CommandError
 
 from competitions.infrastructure import get_docker_client
-from competitions.managed_instances import identity, instances, registered_container, verify_resource
+from competitions.managed_instances import (
+    extra_resources, identity, instances, registered_container, resource_state, verify_resource, verify_topology,
+)
 from competitions.models import Competition, TeamService
 
 
@@ -16,6 +20,14 @@ class Command(BaseCommand):
         parser.add_argument("--remove-stopped", metavar="LAUNCH_UUID")
 
     def handle(self, *args, **options):
+        try:
+            self.inspect(options)
+        except Competition.DoesNotExist:
+            raise CommandError("Automatic competition not found.") from None
+        except (ObjectDoesNotExist, ValidationError, docker.errors.DockerException, RequestException, OSError):
+            raise CommandError("Could not verify Docker resources. Review this launch before retrying.") from None
+
+    def inspect(self, options):
         current = Competition.objects.get(pk=options["competition_id"], automatic=True)
         run = current.current_launch_attempt_id
         if not run:
@@ -26,7 +38,17 @@ class Command(BaseCommand):
             raise CommandError("Requires a stopped, finished competition and its exact launch UUID.")
         self.stdout.write(f"Competition {current.pk}, launch {run}")
         with closing(get_docker_client()) as client:
-            for service in instances(current):
+            services = list(instances(current))
+            extra = extra_resources(client, run, services)
+            if not services or any(extra.values()):
+                self.stdout.write(f"Manual review: {len(services)} registered, unexpected resources {extra}")
+                if remove:
+                    raise CommandError("Review resource ownership before removal.")
+            for service in services:
+                if remove is None:
+                    state = resource_state(client, service)
+                    self.stdout.write(f"Service {service.pk}, DB {service.status}, verification {state}")
+                    continue
                 name, labels = identity(service)
                 try:
                     container = registered_container(client, service)
@@ -34,11 +56,10 @@ class Command(BaseCommand):
                     container = None
                 state = container.status if container else "missing"
                 self.stdout.write(f"{name} · DB {service.status} · Docker {state}")
-                if remove is None:
-                    continue
                 if container:
                     if state != "exited":
                         raise CommandError("Container still active.")
+                    verify_topology(client, service, container)
                     container.remove()
                 for collection in (client.networks, client.volumes):
                     try:

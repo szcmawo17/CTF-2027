@@ -16,7 +16,7 @@ class Command(BaseCommand):
         parser.add_argument("--competition", type=int, help="Follow one started series until it finishes.")
 
     def handle(self, *args, **options):
-        stop = Event()
+        stop = getattr(self, "stop_event", None) or Event()
         previous = {}
         selected = options["competition"]
         if selected is not None:

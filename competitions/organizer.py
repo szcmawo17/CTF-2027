@@ -31,6 +31,7 @@ INSTANCE_STATES = {
     "created": "Создан", "running": "Запущен", "stopped": "Остановлен", "missing": "Отсутствует",
     "paused": "Приостановлен", "restarting": "Перезапускается", "dead": "Аварийно остановлен",
     "exited": "Завершил работу", "removing": "Удаляется",
+    "review": "Нужна сверка с Docker", "removed": "Удалён",
 }
 
 
@@ -137,6 +138,7 @@ def competition_overview(competition):
         "setup_editable": setup_editable(competition),
         "start_issue": round_setup_issue(competition, team_count, len(selected_services)),
         "queue": queue, "queue_total": sum(queue.values()),
+        "overdue": jobs.filter(state__in=("running", "pending"), deadline__lte=timezone.now()).count(),
         "jobs": log, "events": recent_events(competition),
         "recovering": recovering, "more_recovering": more_recovering, "max_attempts": MAX_ATTEMPTS,
     }

@@ -14,6 +14,13 @@ body {
   font: 1rem/1.55 system-ui, sans-serif;
 }
 main { max-width: 56rem; margin: auto; padding: clamp(1rem, 4vw, 3rem); }
+body > nav { max-width: 56rem; margin: auto; padding: 1rem 5% 0; }
+.scroll { overflow-x: auto; }
+table { border-collapse: collapse; width: 100%; }
+th, td { padding: .6rem; text-align: left; border-bottom: 1px solid var(--line); }
+form { margin-block: 1rem; }
+button, input { margin-block: .25rem; }
+article { overflow-wrap: anywhere; white-space: pre-wrap; }
 header, main > nav { border-bottom: 2px solid var(--green); padding-bottom: .75rem; }
 h1, h2, h3 { line-height: 1.2; }
 a { color: var(--green); text-underline-offset: .18em; }

@@ -5,9 +5,10 @@ Django==6.1.1
 docker==7.2.0
 idna==3.20
 python-dotenv==1.2.4
-pywin32==312
+pywin32==312; sys_platform == "win32"
 requests==2.34.2
 sqlparse==0.6.0
 tzdata==2026.4
 urllib3==2.8.0
 cryptography==50.0.2
+waitress==3.0.2

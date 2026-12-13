@@ -7,7 +7,7 @@ from django.core.exceptions import ObjectDoesNotExist, ValidationError
 from requests.exceptions import RequestException
 
 from .checker_http import HTTPChecker, ProtocolFailure
-from .infrastructure import get_docker_client
+from .infrastructure import LOCAL_ENGINE, get_docker_client
 from .models import Competition, TeamService
 from .mutation import serialized_mutation
 from .services import require_organizer
@@ -38,6 +38,79 @@ def verify_container(container, service):
         raise ValidationError("Не удалось подтвердить принадлежность и ограничения контейнера.")
 
 
+def verify_topology(client, service, container):
+    """Re-read the actual network and disk, including membership, before trusting a binding."""
+    name, labels = identity(service)
+    network = client.networks.get(name)
+    volume = client.volumes.get(name)
+    verify_resource(network, name, labels)
+    verify_resource(volume, name, labels)
+    options = network.attrs.get("Options") or {}
+    members = set(network.attrs.get("Containers") or {})
+    if (network.attrs.get("Driver") != "bridge" or volume.attrs.get("Driver") != "local"
+            or volume.attrs.get("Options") or options.get("com.docker.network.bridge.enable_ip_masquerade") != "false"
+            or options.get("com.docker.network.bridge.host_binding_ipv4") != "127.0.0.1"
+            or members - {container.id}):
+        raise ValidationError("Нарушена привязка сети или тома.")
+    if container.status == "running":
+        settings = container.attrs["NetworkSettings"]
+        if (members != {container.id} or set(settings["Networks"]) != {name}
+                or settings["Networks"][name]["NetworkID"] != network.id
+                or set(settings["Ports"]) != {"5000/tcp"}):
+            raise ValidationError("Изменились адреса экземпляра.")
+
+
+def resource_state(client, service):
+    if service.status == "review":
+        return "review"
+    try:
+        container = registered_container(client, service)
+    except docker.errors.NotFound:
+        return "missing"
+    except ValidationError:
+        return "mismatch"
+    try:
+        verify_topology(client, service, container)
+    except (ValidationError, docker.errors.NotFound):
+        return "mismatch"
+    actual = {"running": "running", "exited": "stopped"}.get(container.status, "review")
+    return actual if actual == "review" or actual == service.status else "mismatch"
+
+
+def extra_resources(client, run, services):
+    """Report unregistered objects sharing a launch label. Never use discovery for deletion."""
+    selector = {"label": f"ctf.launch={run.hex}"}
+    names = {f"ctf-game-{run.hex}-{service.pk}" for service in services}
+    ids = {service.container_id for service in services}
+    return {
+        "containers": sum(obj.id not in ids for obj in client.containers.list(all=True, filters=selector, sparse=True)),
+        "networks": sum(obj.name not in names for obj in client.networks.list(filters=selector)),
+        "volumes": sum(obj.name not in names for obj in client.volumes.list(filters=selector)),
+    }
+
+
+def docker_summary(competition):
+    """One local Engine listing for the dashboard. Detailed checks live in competition_resources."""
+    try:
+        with closing(docker.APIClient(base_url=LOCAL_ENGINE, timeout=3)) as api:
+            if not api.ping():
+                return None
+            run = competition.current_launch_attempt_id
+            if not competition.automatic or not run:
+                return {"running": None}
+            actual = {row["Id"]: row for row in api.containers(all=True, filters={"label": f"ctf.launch={run.hex}"})}
+            running = 0
+            for service in instances(competition):
+                row = actual.get(service.container_id)
+                if row and row["State"] == "running":
+                    _, expected = identity(service)
+                    if all(row["Labels"].get(k) == v for k, v in expected.items()):
+                        running += 1
+            return {"running": running}
+    except (docker.errors.DockerException, RequestException, OSError, ObjectDoesNotExist):
+        return None
+
+
 def launch_instance(client, image, service, endpoint, token):
     name, labels = identity(service)
     network = client.networks.create(name, driver="bridge", labels=labels, check_duplicate=True,
@@ -57,8 +130,7 @@ def launch_instance(client, image, service, endpoint, token):
     service.container_id = container.id
     container.start()
     port = _validated_port(container, endpoint)
-    if set(container.attrs["NetworkSettings"]["Networks"]) != {name}:
-        raise ValidationError("Проверьте сеть экземпляра.")
+    verify_topology(client, service, container)
     checker = HTTPChecker(port, endpoint.instance_id, token, None, service.service.runtime)
     deadline = time.monotonic() + 15
     while True:
@@ -97,6 +169,8 @@ def registered_container(client, service):
     verify_container(container, service)
     if container.id != service.container_id:
         raise ValidationError("Идентификатор контейнера изменился.")
+    if container.status == "running" and _validated_port(container, endpoint) != endpoint.port:
+        raise ValidationError("Изменился порт экземпляра.")
     return container
 
 

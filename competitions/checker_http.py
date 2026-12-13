@@ -190,18 +190,24 @@ def bounded_http(payload):
     Termination does not prove that a PUT did not occur. Recovery is bounded
     at-least-once with the same flag ID/value, never a fresh flag on retry.
     """
+    result = bounded_call(_child, payload, HTTP_BUDGET)
+    return result if isinstance(result, HTTPResult) else HTTPResult("ERROR", "checker")
+
+
+def bounded_call(target, payload, budget):
+    """Run one trusted local transport in a short-lived, time-limited child."""
     context = multiprocessing.get_context("spawn")
     receive, send = context.Pipe(duplex=False)
-    process = context.Process(target=_child, args=(send, payload), daemon=True)
+    process = context.Process(target=target, args=(send, payload), daemon=True)
     try:
         process.start()
         send.close()
-        if receive.poll(HTTP_BUDGET):
+        if receive.poll(budget):
             try:
                 result = receive.recv()
             except EOFError:
                 return HTTPResult("ERROR", "worker_exit", True)
-            return result if isinstance(result, HTTPResult) else HTTPResult("ERROR", "checker")
+            return result
         return HTTPResult("ERROR", "timeout", True)
     finally:
         try:

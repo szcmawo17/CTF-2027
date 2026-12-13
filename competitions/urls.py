@@ -1,9 +1,11 @@
 from django.urls import path
 
-from . import game_views, organizer_views, report_views, views
+from . import game_views, gateway, organizer_views, report_views, views
 
 
 urlpatterns = [
+    path("<int:competition_id>/apps/<int:service_id>/", gateway.team_app, name="team_app"),
+    path("<int:competition_id>/apps/<int:service_id>/<path:operation>", gateway.team_app, name="team_operation"),
     path("manage/", organizer_views.manage_competitions, name="manage_competitions"),
     path("manage/new/", organizer_views.competition_setup, name="competition_create"),
     path("<int:competition_id>/organizer/setup/", organizer_views.competition_setup, name="competition_setup"),

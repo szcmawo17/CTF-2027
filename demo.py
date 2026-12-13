@@ -83,6 +83,7 @@ def main():
             if mode == "verify-docker":
                 os.environ["CTF_RUN_DOCKER_INTEGRATION"] = "1"
                 call_command("test", "competitions.test_browser_demo.DockerBrowserTests",
+                             "competitions.test_platform_local.LocalInstallationTests.test_managed_processes",
                              "competitions.test_automatic_docker",
                              "competitions.test_catalog_storefront.CatalogStorefrontTests.test_docker_catalog",
                              "competitions.test_deployment_inventory.DeploymentInventoryTests",

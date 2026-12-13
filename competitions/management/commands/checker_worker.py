@@ -23,7 +23,7 @@ class Command(BaseCommand):
         previous = {}
         try:
             if options["watch"]:
-                stop = Event()
+                stop = getattr(self, "stop_event", None) or Event()
                 if current_thread() is main_thread():
                     for sig in (signal.SIGINT, signal.SIGTERM):
                         previous[sig] = signal.signal(sig, lambda *_: stop.set())
