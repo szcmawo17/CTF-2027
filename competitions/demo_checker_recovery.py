@@ -12,6 +12,7 @@ from django.core.management import call_command
 
 from .checker_http import HTTPResult
 from .checker_jobs import Claim, record_result
+from .checker_protocol import LOCAL_CONCURRENCY
 from .demo_round import prepare_competition, verify
 from .game_services import finish_round, open_round, scoreboard
 from .models import CheckerJob, ScoreEvent
@@ -44,7 +45,8 @@ def lose_worker(jobs):
 
 
 def process_jobs(count, *, watch=False):
-    command = [sys.executable, "manage.py", "checker_worker", "--max-jobs", str(count)]
+    command = [sys.executable, "manage.py", "checker_worker", "--max-jobs", str(count),
+               "--concurrency", str(LOCAL_CONCURRENCY)]
     if watch:
         command.append("--watch")
     subprocess.run(command, cwd=settings.BASE_DIR, timeout=45, check=True)

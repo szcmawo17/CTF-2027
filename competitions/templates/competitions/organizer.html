@@ -64,6 +64,19 @@
     <div><dt>В работе</dt><dd>{{ queue.running }}</dd></div>
     <div><dt>Истекли</dt><dd>{{ queue.expired }}</dd></div>
   </dl>
+  {% if timings %}
+  <h3>Время проверок</h3>
+  <div class="scroll" tabindex="0" role="region" aria-label="Время проверок">
+    <table><thead><tr><th scope="col">Этап</th><th scope="col">Ожидание p95, мс</th><th scope="col">Выполнение p95, мс</th><th scope="col">Повторы</th><th scope="col">Мин. запас до срока, мс</th></tr></thead>
+      <tbody>{% for phase, sample in timings.items %}
+        <tr><th scope="row">{% if phase == "install" %}Установка{% else %}Итоговые проверки{% endif %}</th>
+          <td>{{ sample.wait_p95_ms|default_if_none:"—" }}</td><td>{{ sample.attempt_p95_ms|default_if_none:"—" }}</td>
+          <td>{{ sample.retries }}</td><td>{{ sample.min_margin_ms|default_if_none:"—" }}</td></tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+  <p class="hint">95% измерений укладываются в указанное время. Ожидание отсчитывается от создания задания до начала последней попытки. Время выполнения и запас рассчитаны для обработанных заданий.</p>
+  {% endif %}
   {% if recovering %}
   <h3>Активные попытки и повторы</h3>
   <div class="scroll" tabindex="0" role="region" aria-label="Активные попытки и повторы">

@@ -12,6 +12,7 @@ from getpass import GetPassWarning, getpass
 from pathlib import Path
 from threading import Event, Thread
 
+from competitions.checker_protocol import LOCAL_CONCURRENCY, MAX_CONCURRENCY
 from config.local_storage import SetupError, check_private, directory, initialize, load_keys
 
 
@@ -128,6 +129,23 @@ def preflight():
 def listen_for_stop(stop):
     # A closed pipe also notifies children when the launcher disappears.
     try:
+        if os.name == "nt":
+            # A blocking ReadFile on inherited stdin can stall a spawned HTTP
+            # child while Python initializes its standard handles. Peek only.
+            import msvcrt
+            import pywintypes
+            import win32file
+            import win32pipe
+            handle = msvcrt.get_osfhandle(sys.stdin.fileno())
+            if win32file.GetFileType(handle) == win32file.FILE_TYPE_PIPE:
+                try:
+                    while not stop.is_set():
+                        if win32pipe.PeekNamedPipe(handle, 0)[1]:
+                            return
+                        stop.wait(.15)
+                except pywintypes.error:
+                    pass  # The launcher closed its end of the pipe.
+                return
         os.read(sys.stdin.fileno(), 1)
     except OSError:
         pass
@@ -145,7 +163,7 @@ def web_ready(port):
             return False
 
 
-def child(role, port):
+def child(role, port, concurrency):
     from django.core.management import call_command
 
     stop = Event()
@@ -172,11 +190,15 @@ def child(role, port):
             from competitions.management.commands.run_scheduler import Command
         command = Command()
         command.stop_event = stop
-        call_command(command, **({"watch": True} if role == "worker" else {}))
+        if role == "worker":
+            print(f"Checker concurrency: {concurrency}", flush=True)
+            call_command(command, watch=True, concurrency=concurrency)
+        else:
+            call_command(command)
     print("Stopped", role, flush=True)
 
 
-def supervise(port):
+def supervise(port, concurrency):
     from competitions.models import ProcessHeartbeat
     from django.utils import timezone
 
@@ -189,13 +211,14 @@ def supervise(port):
         for role in COMPONENTS:
             with (directory() / f"{role}.log").open("ab") as log:
                 children[role] = subprocess.Popen(
-                    [sys.executable, "-u", str(Path(__file__).resolve()), "child", "--role", role, "--port", str(port)],
+                    [sys.executable, "-u", str(Path(__file__).resolve()), "child", "--role", role, "--port", str(port),
+                     "--checker-concurrency", str(concurrency)],
                     cwd=ROOT, stdin=subprocess.PIPE, stdout=log, stderr=subprocess.STDOUT,
                     creationflags=subprocess.CREATE_NEW_PROCESS_GROUP if os.name == "nt" else 0,
                     start_new_session=os.name != "nt",
                 )
         Thread(target=listen_for_stop, args=(stop,), daemon=True).start()
-        print("Starting web, worker and scheduler. Enter or Ctrl+C to stop.", flush=True)
+        print(f"Starting web, worker (concurrency {concurrency}) and scheduler. Enter or Ctrl+C to stop.", flush=True)
         ready = False
         while not stop.wait(.5):
             for role, process in children.items():
@@ -320,6 +343,8 @@ def main():
     parser.add_argument("archive", nargs="?", type=Path, help="Absolute .ctfbak path outside Git")
     parser.add_argument("--target", type=Path, help="New installation directory for restore")
     parser.add_argument("--port", type=int, default=8000)
+    parser.add_argument("--checker-concurrency", type=int, default=LOCAL_CONCURRENCY,
+                        choices=range(1, MAX_CONCURRENCY + 1), help="Maximum simultaneous HTTP checks")
     parser.add_argument("--role", choices=COMPONENTS, help=argparse.SUPPRESS)
     args = parser.parse_args()
     if (args.action in ("backup", "verify-backup", "restore")) != bool(args.archive):
@@ -344,7 +369,17 @@ def main():
     django.setup()
     try:
         if args.action == "child" and args.role:
-            child(args.role, args.port)
+            try:
+                child(args.role, args.port, args.checker_concurrency)
+            except Exception as error:
+                # Keep the failing operation, never exception messages, locals or payloads.
+                cause = error.__context__ or error
+                trace = cause.__traceback__
+                while trace.tb_next is not None:
+                    trace = trace.tb_next
+                print(f"{args.role}: {type(cause).__name__} in {trace.tb_frame.f_code.co_name} "
+                      f"at line {trace.tb_lineno}", file=sys.stderr, flush=True)
+                raise
             return
         if args.action == "check":
             preflight()
@@ -362,7 +397,7 @@ def main():
                 create_organizer()
             elif args.action == "start":
                 preflight()
-                supervise(args.port)
+                supervise(args.port, args.checker_concurrency)
     finally:
         connections.close_all()
 

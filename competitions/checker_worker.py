@@ -1,4 +1,6 @@
-"""Trusted local worker. Claim/execute/record can later use another transport."""
+"""One database coordinator and a bounded set of independent HTTP calls."""
+from concurrent.futures import FIRST_COMPLETED, Future, ThreadPoolExecutor, wait
+
 from django.core.exceptions import ValidationError
 from django.db import OperationalError, close_old_connections, connection
 from django.db.models import Q
@@ -6,13 +8,14 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from .checker_http import HTTPResult, bounded_http
-from .checker_jobs import claim_job, record_result
+from .checker_jobs import claim_job, maintain_jobs, record_result
+from .checker_protocol import MAX_CONCURRENCY
 from .checker_secrets import unseal
 from .models import CheckerJob, FlagMaterial, Round
 
 
 @sensitive_variables()
-def execute_claim(claim):
+def _prepare(claim):
     if connection.in_atomic_block:
         raise RuntimeError("HTTP checker cannot run inside a database transaction")
     job = CheckerJob.objects.select_related("endpoint", "flag__round", "flag__team_service__service").get(pk=claim.job_id)
@@ -33,7 +36,25 @@ def execute_claim(claim):
             payload["value"] = unseal(material.ciphertext, f"flag:{job.flag_id}")
     except (ValidationError, FlagMaterial.DoesNotExist):
         return HTTPResult("ERROR", "secret")
-    return bounded_http(payload)
+    return payload
+
+
+@sensitive_variables()
+def execute_claim(claim):
+    request = _prepare(claim)
+    return request if isinstance(request, HTTPResult) else bounded_http(request)
+
+
+@sensitive_variables()
+def _submit(pool, claim):
+    # Resolve the binding and secrets on the coordinator. No Django objects or
+    # database connections enter a pool thread or the spawned HTTP process.
+    request = _prepare(claim)
+    if isinstance(request, HTTPResult):
+        complete = Future()
+        complete.set_result(request)
+        return complete
+    return pool.submit(bounded_http, request)
 
 
 def run_one():
@@ -47,33 +68,66 @@ def run_one():
     return True
 
 
-def serve_queue(stop, *, interval=1, on_idle=None, limit=None, report_progress=False):
-    """Continue across empty queues and later rounds. Stop between claimed jobs."""
+def _work_due():
+    if CheckerJob.objects.filter(state__in=("pending", "running")).exists():
+        return True
+    return Round.objects.filter(checker_backend="http", competition__status="running").filter(
+        Q(state="checking") | Q(state="open", expires_at__lte=timezone.now())).exists()
+
+
+def _busy(error):
+    cause = error.__cause__
+    if isinstance(cause, OperationalError):
+        cause = cause.__cause__
+    return (getattr(cause, "sqlite_errorcode", 0) & 255) in (5, 6)
+
+
+def serve_queue(stop, *, interval=1, on_idle=None, limit=None, report_progress=False,
+                concurrency=1, watch=True):
+    """Reserve only free slots. Drain existing claims before a normal stop."""
+    if connection.in_atomic_block:
+        raise RuntimeError("Worker must run outside a database transaction")
+    if not 1 <= concurrency <= MAX_CONCURRENCY:
+        raise ValueError("Invalid checker concurrency")
     count = 0
     last_report = None
-    while not stop.is_set() and (limit is None or count < limit):
-        close_old_connections()
-        try:
-            if report_progress and (last_report is None or (timezone.now() - last_report).total_seconds() >= 5):
-                from .scheduler import heartbeat
-                heartbeat("worker")
-                last_report = timezone.now()
-            due = Round.objects.filter(checker_backend="http", competition__status="running").filter(
-                Q(state="checking") | Q(state="open", expires_at__lte=timezone.now()))
-            worked = (CheckerJob.objects.filter(state__in=("pending", "running")).exists() or due.exists()) and run_one()
-        except (ValidationError, OperationalError) as error:
-            # SQLite contention can also occur while recording a completed request.
-            # Its committed lease remains authoritative if the write failed.
-            cause = error.__cause__
-            if isinstance(cause, OperationalError):
-                cause = cause.__cause__
-            if (getattr(cause, "sqlite_errorcode", 0) & 255) not in (5, 6):
-                raise
-            stop.wait(interval)
-            continue
-        if worked:
-            count += 1
-        else:
+    active = {}
+    with ThreadPoolExecutor(max_workers=concurrency, thread_name_prefix="checker-http") as pool:
+        while True:
+            close_old_connections()
+            try:
+                # Keep completed futures until their write succeeds. A busy SQLite
+                # database must not cause another HTTP request for the same lease.
+                for future in list(active):
+                    if future.done():
+                        record_result(active[future], future.result())
+                        del active[future]
+                        count += 1
+
+                accepting = not stop.is_set() and (limit is None or count + len(active) < limit)
+                if not accepting and not active:
+                    break
+                if report_progress and (last_report is None or (timezone.now() - last_report).total_seconds() >= 5):
+                    from .scheduler import heartbeat
+                    heartbeat("worker")
+                    last_report = timezone.now()
+                    if accepting and len(active) == concurrency:
+                        maintain_jobs()
+                if accepting and len(active) < concurrency and (not watch or _work_due()) and not stop.is_set():
+                    claim = claim_job()
+                    if claim:
+                        active[_submit(pool, claim)] = claim
+                        continue
+            except (ValidationError, OperationalError) as error:
+                if not watch or not _busy(error) or stop.is_set():
+                    raise
+                stop.wait(min(interval, .25))
+                continue
+            if active:
+                wait(active, timeout=.5, return_when=FIRST_COMPLETED)
+                continue
+            if not watch:
+                break
             if on_idle and not stop.is_set():
                 on_idle()
             stop.wait(interval)

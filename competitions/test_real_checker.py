@@ -312,6 +312,22 @@ def _sleeping_checker_child(send, payload):
 
 
 class HTTPProtocolTests(SimpleTestCase):
+    def test_child_start_or_pipe_failure_is_retryable_and_closes_pipes(self):
+        for failure in ("start", "poll", "recv"):
+            with self.subTest(failure=failure):
+                context, process, receive, send = Mock(), Mock(), Mock(), Mock()
+                context.Pipe.return_value = (receive, send)
+                context.Process.return_value = process
+                process.pid = None if failure == "start" else 123
+                process.is_alive.return_value = False
+                getattr(process if failure == "start" else receive, failure).side_effect = OSError()
+                with patch("competitions.checker_http.multiprocessing.get_context", return_value=context):
+                    self.assertEqual(bounded_http({}), HTTPResult("ERROR", "worker_exit", True))
+                receive.close.assert_called_once()
+                self.assertTrue(send.close.called)
+                if process.pid:
+                    process.close.assert_called_once()
+
     def test_real_stalled_child_is_terminated_without_network(self):
         import multiprocessing
         import time

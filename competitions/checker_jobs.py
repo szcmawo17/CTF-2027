@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from datetime import timedelta
 
 from django.core.exceptions import ValidationError
+from django.db.models import Q
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
@@ -52,7 +53,9 @@ def _terminal(job, result, code, now, state="done"):
 
 
 def _expire_jobs(now):
-    for job in CheckerJob.objects.filter(state__in=["pending", "running"]).select_related("flag"):
+    due = (Q(state__in=["pending", "running"], deadline__lte=now)
+           | Q(state="running", lease_until__lte=now, attempts__gte=MAX_ATTEMPTS))
+    for job in CheckerJob.objects.filter(due).select_related("flag"):
         if job.deadline <= now:
             _terminal(job, "ERROR", "expired", now, "expired")
         elif job.state == "running" and job.lease_until <= now and job.attempts >= MAX_ATTEMPTS:
@@ -68,16 +71,20 @@ def begin_checks(game_round, now=None):
     if CheckerJob.objects.filter(flag__round=game_round, operation="put_flag").exclude(state__in=TERMINAL).exists():
         raise ValidationError("Установка флагов ещё не завершена. Дождитесь worker или дедлайна.")
     deadline = min(now + timedelta(seconds=CHECK_GRACE_SECONDS), game_round.expires_at + timedelta(seconds=CHECK_GRACE_SECONDS))
-    for flag in game_round.flags.select_related("checker_run"):
-        put = flag.jobs.get(operation="put_flag")
-        get = _new_job(flag, put.endpoint, "get_flag", deadline)
-        health = _new_job(flag, put.endpoint, "check_service", deadline)
-        # Preserve the same endpoint identity that was used to install this flag.
-        for job in (get, health):
-            job.instance_id, job.port, job.container_id = put.instance_id, put.port, put.container_id
-            job.save(update_fields=["instance_id", "port", "container_id"])
-        if flag.checker_run.put_status != "OK":
-            _terminal(get, "ERROR", "put_failed", now)
+    puts = CheckerJob.objects.filter(flag__round=game_round, operation="put_flag").select_related("flag__checker_run")
+    if len(puts) != game_round.flags.count():
+        raise ValidationError("Неполный набор заданий установки.")
+    checks = []
+    for put in puts:
+        # Copy the original binding even if the endpoint has since changed.
+        for operation in ("get_flag", "check_service"):
+            job = CheckerJob(flag_id=put.flag_id, endpoint_id=put.endpoint_id, operation=operation,
+                             instance_id=put.instance_id, port=put.port, container_id=put.container_id,
+                             deadline=deadline)
+            if operation == "get_flag" and put.flag.checker_run.put_status != "OK":
+                job.state, job.result, job.error_code, job.finished_at = "done", "ERROR", "put_failed", now
+            checks.append(job)
+    CheckerJob.objects.bulk_create(checks)
     game_round.state = "checking"
     game_round.save(update_fields=["state"])
 
@@ -86,14 +93,14 @@ def _finalize_ready(game_round, now):
     jobs = CheckerJob.objects.filter(flag__round=game_round)
     if jobs.exclude(state__in=TERMINAL).exists():
         return False
-    flags = list(game_round.flags.all())
+    flags = list(game_round.flags.select_related("checker_run").prefetch_related("jobs"))
     if jobs.count() != len(flags) * 3:
         raise ValidationError("Неполный набор заданий: требуется проверка организатора.")
     for flag in flags:
         results = {job.operation: job.result for job in flag.jobs.all()}
-        CheckerRun.objects.filter(flag=flag).update(
-            get_status=results["get_flag"], service_status=results["check_service"], checked_at=now,
-        )
+        run = flag.checker_run
+        run.get_status, run.service_status, run.checked_at = results["get_flag"], results["check_service"], now
+    CheckerRun.objects.bulk_update([flag.checker_run for flag in flags], ["get_status", "service_status", "checked_at"])
     from .game_services import finalize_scores
     finalize_scores(game_round, now)
     return True
@@ -102,10 +109,11 @@ def _finalize_ready(game_round, now):
 def _maintenance(now):
     _expire_jobs(now)
     active = Round.objects.filter(checker_backend="http", competition__status="running").exclude(state="finished")
-    for game_round in active:
-        if game_round.state == "open" and game_round.expires_at <= now:
-            begin_checks(game_round, now)
-    _expire_jobs(now)  # A worker resumed after the grace period must not send HTTP.
+    due = list(active.filter(state="open", expires_at__lte=now))
+    for game_round in due:
+        begin_checks(game_round, now)
+    if due:
+        _expire_jobs(now)  # A worker resumed after the grace period must not send HTTP.
     for game_round in active.filter(state="checking"):
         _finalize_ready(game_round, now)
 
@@ -123,24 +131,26 @@ class Claim:
 
 @serialized_mutation(durable=True)
 def claim_job():
+    _maintenance(timezone.now())
     now = timezone.now()
-    _maintenance(now)
-    for job in CheckerJob.objects.filter(state__in=["pending", "running"], deadline__gt=now).select_related("flag__round__competition").order_by("created_at", "pk"):
-        game_round = job.flag.round
-        if game_round.competition.status != "running" or game_round.competition.launch_state != "idle":
-            continue
-        required = "open" if job.operation == "put_flag" else "checking"
-        if game_round.state != required or (job.state == "running" and job.lease_until > now):
-            continue
-        if job.attempts >= MAX_ATTEMPTS:
-            continue
-        job.attempts += 1
-        job.state, job.lease = "running", uuid.uuid4()
-        job.lease_until = min(now + timedelta(seconds=LEASE_SECONDS), job.deadline)
-        job.started_at = now
-        job.save(update_fields=["attempts", "state", "lease", "lease_until", "started_at"])
-        return Claim(job.pk, job.lease)
-    return None
+    # The mutation lock covers this query and the lease write, including other workers.
+    busy = CheckerJob.objects.filter(state="running", lease_until__gt=now).values("endpoint_id")
+    available = CheckerJob.objects.filter(
+        Q(state="pending") | Q(state="running", lease_until__lte=now),
+        Q(operation="put_flag", flag__round__state="open")
+        | Q(operation__in=("get_flag", "check_service"), flag__round__state="checking"),
+        flag__round__competition__status="running", flag__round__competition__launch_state="idle",
+        deadline__gt=now, attempts__lt=MAX_ATTEMPTS,
+    ).exclude(endpoint_id__in=busy)
+    job = available.order_by("deadline", "created_at", "pk").first()
+    if job is None:
+        return None
+    job.attempts += 1
+    job.state, job.lease = "running", uuid.uuid4()
+    job.lease_until = min(now + timedelta(seconds=LEASE_SECONDS), job.deadline)
+    job.started_at = now
+    job.save(update_fields=["attempts", "state", "lease", "lease_until", "started_at"])
+    return Claim(job.pk, job.lease)
 
 
 @serialized_mutation(durable=True)

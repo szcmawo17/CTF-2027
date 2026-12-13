@@ -1,6 +1,9 @@
 from enum import Enum
 from typing import Protocol
 
+MAX_CONCURRENCY = 8
+LOCAL_CONCURRENCY = 4
+
 
 class CheckerStatus(str, Enum):
     OK = "OK"

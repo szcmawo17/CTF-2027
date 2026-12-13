@@ -32,6 +32,32 @@ class LocalInstallationCase(unittest.TestCase):
 
 
 class LocalInstallationTests(LocalInstallationCase):
+    def test_worker_can_spawn_http_child_with_stop_pipe_open(self):
+        # A blocking read on the Windows pipe used to stall spawn until its
+        # entire HTTP budget elapsed. This probe uses no network or credentials.
+        script = """
+import threading
+from platform_local import listen_for_stop
+from competitions.checker_http import bounded_http
+stop = threading.Event()
+monitor = threading.Thread(target=listen_for_stop, args=(stop,), daemon=True)
+monitor.start()
+assert not stop.wait(.25)
+result = bounded_http({})
+print(result.code, flush=True)
+assert stop.wait(10)
+"""
+        with subprocess.Popen([sys.executable, "-u", "-c", script], stdin=subprocess.PIPE,
+                              stdout=subprocess.PIPE, env=self.env) as probe:
+            result = probe.stdout.readline()
+            probe.stdin.close()
+            self.assertEqual(probe.wait(timeout=15), 0)
+            self.assertEqual(result.strip(), b"checker")
+
+    def test_launcher_refuses_unbounded_concurrency(self):
+        for value in ("0", "9"):
+            self.assertIn(b"--checker-concurrency", self.cli("start", "--checker-concurrency", value, ok=False))
+
     def test_keys_and_catalog_are_stable_and_migrations_explicit(self):
         self.cli("init")
         keys = [self.root / name for name in ("django.key", "checker.key")]

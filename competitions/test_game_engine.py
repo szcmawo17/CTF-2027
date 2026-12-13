@@ -12,7 +12,7 @@ from django.utils import timezone
 from django.views.debug import SafeExceptionReporterFilter
 
 from .checkers import CheckerStatus, MockChecker, flag_digest
-from .game_services import audit_scores, finish_round, open_round, scoreboard, submit_flag
+from .game_services import audit_scores, finish_round, open_round, scoreboard, submit_flag, team_score
 from .models import (
     Capture, CheckerRun, Competition, CompetitionParticipation, Flag,
     MockFlagStorage, PlayerParticipation, Round, ScoreEvent, Service,
@@ -320,6 +320,22 @@ class GameEngineTests(GameFixtures, TestCase):
 
 
 class GameHTTPTests(GameFixtures, TestCase):
+    def test_live_points_match_standings_without_building_all_ranks(self):
+        detail = reverse("game_detail", args=[self.competition.pk])
+        current = self.open()
+        self.client.force_login(self.alice)
+        self.assertEqual(self.client.get(detail).context["points"]["total"], 0)
+        self.assertTrue(submit_flag(self.competition, self.alice, self.value_for(self.blue_p)).accepted)
+        finish_round(current, self.organizer)
+        expected = {row["team"].pk: row for row in scoreboard(self.competition)}
+        for user, participation in ((self.alice, self.red_p), (self.bob, self.blue_p)):
+            self.client.force_login(user)
+            with patch("competitions.game_views.ranked_scoreboard", side_effect=AssertionError):
+                page = self.client.get(detail)
+            self.assertEqual(page.context["points"], expected[participation.team_id])
+            with self.assertNumQueries(1):
+                self.assertEqual(team_score(page.context["player"].participation), page.context["points"])
+
     def test_anonymous_get_post_and_outsider_access(self):
         self.open()
         detail = reverse("game_detail", args=[self.competition.pk])

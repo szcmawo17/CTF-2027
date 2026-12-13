@@ -173,16 +173,30 @@ def submit_flag(competition, actor, value):
     return SubmissionResult(True, "Флаг принят: +10 очков атаки.")
 
 
-def scoreboard(competition):
+def _score_rows(participations, events):
     """No mutable cached totals: the durable event journal is the source."""
     rows = {
         p.pk: {"team": p.team, "attack": 0, "defense": 0, "availability": 0, "total": 0}
-        for p in competition.participations.select_related("team")
+        for p in participations
     }
-    for event in ScoreEvent.objects.filter(flag__round__competition=competition).values("participation_id", "kind").annotate(total=Sum("points")):
+    for event in events.values("participation_id", "kind").annotate(total=Sum("points")):
         row = rows[event["participation_id"]]
         row[event["kind"]] = event["total"]
         row["total"] += event["total"]
+    return rows
+
+
+def team_score(participation):
+    """The live game screen needs only this team's points, without a rank."""
+    events = ScoreEvent.objects.filter(
+        participation=participation, flag__round__competition_id=participation.competition_id,
+    )
+    return _score_rows([participation], events)[participation.pk]
+
+
+def scoreboard(competition):
+    rows = _score_rows(competition.participations.select_related("team"),
+                       ScoreEvent.objects.filter(flag__round__competition=competition))
     return sorted(rows.values(), key=lambda r: (-r["total"], r["team"].pk))
 
 

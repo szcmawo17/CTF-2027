@@ -10,7 +10,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters
 from django.views.decorators.http import require_GET, require_POST
 
-from .game_services import finish_round, open_round, player_for, submit_flag
+from .game_services import finish_round, open_round, player_for, submit_flag, team_score
 from .defense_services import apply_defense
 from .models import CheckerRun, Competition, DefenseAction, ProcessHeartbeat, Round, Service
 from .organizer import competition_overview
@@ -60,7 +60,7 @@ def game_detail(request, competition_id):
     past_results = ()
     points = None
     if player:
-        points = next((row for row in ranked_scoreboard(competition) if row["team"].pk == player.participation.team_id), None)
+        points = team_score(player.participation)
         past_results = CheckerRun.objects.filter(flag__team_service__participation=player.participation,
             flag__round__state="finished").order_by("-flag__round__number", "flag__team_service_id").values(
                 "flag__round__number", "flag__team_service__service__name", "put_status", "get_status", "service_status")[:30]

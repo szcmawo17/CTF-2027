@@ -174,6 +174,7 @@ def tournament_drill(action):
     from django.test import Client
     from django.urls import reverse
 
+    from .checker_protocol import LOCAL_CONCURRENCY
     from .checker_secrets import unseal
     from .defense_services import apply_defense
     from .demo_round import localhost_instances, provision_demo_service
@@ -215,7 +216,7 @@ def tournament_drill(action):
                     # Synthetic scoring fixture only. No application attack is performed.
                     flag = current.flags.get(team_service=notes)
                     sample = unseal(flag.material.ciphertext, f"flag:{flag.pk}")
-                call_command("checker_worker", max_jobs=6)
+                call_command("checker_worker", max_jobs=6, concurrency=LOCAL_CONCURRENCY)
                 if number == 1:
                     check.assertTrue(submit_flag(game, north, sample).accepted)
                     check.assertFalse(submit_flag(game, north, sample).accepted)
@@ -225,7 +226,7 @@ def tournament_drill(action):
                         db.execute("UPDATE public_notes SET body=? WHERE id=0",
                                    ("Unavailable" if number == 2 else "Welcome to Notes",))
                 finish_round(current, host)
-                call_command("checker_worker", max_jobs=12)
+                call_command("checker_worker", max_jobs=12, concurrency=LOCAL_CONCURRENCY)
                 check.assertEqual([row["total"] for row in scoreboard(game)], totals)
             finish_competition(game, host)
         TeamService.objects.update(status="stopped")

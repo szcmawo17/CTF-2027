@@ -7,6 +7,7 @@ import multiprocessing
 import secrets
 import socket
 from dataclasses import dataclass
+from threading import Lock
 
 from .checker_protocol import CheckerStatus, ProtocolFailure
 from .checker_scenarios import SCENARIOS
@@ -14,6 +15,9 @@ from .public_checker import PublicPage
 from training_service.defense_protocol import proof
 
 HTTP_BUDGET = 8  # Hard parent-enforced wall-clock limit, including headers/body.
+# spawn inspects other children's handles during startup. Another thread must
+# not close a handle while it is inspected. Never hold this lock over HTTP.
+_process_handles = Lock()
 
 
 @dataclass(frozen=True)
@@ -200,14 +204,18 @@ def bounded_call(target, payload, budget):
     receive, send = context.Pipe(duplex=False)
     process = context.Process(target=target, args=(send, payload), daemon=True)
     try:
-        process.start()
+        try:
+            with _process_handles:
+                process.start()
+        except OSError:
+            return HTTPResult("ERROR", "worker_exit", True)
         send.close()
-        if receive.poll(budget):
-            try:
+        try:
+            if receive.poll(budget):
                 result = receive.recv()
-            except EOFError:
-                return HTTPResult("ERROR", "worker_exit", True)
-            return result
+                return result
+        except (EOFError, OSError):
+            return HTTPResult("ERROR", "worker_exit", True)
         return HTTPResult("ERROR", "timeout", True)
     finally:
         try:
@@ -222,7 +230,8 @@ def bounded_call(target, payload, budget):
                 if process.is_alive():
                     # Do not continue to the next job with an uncontained child.
                     raise RuntimeError("HTTP child did not stop; worker must stop")
-                process.close()  # Release Windows process handles as well.
+                with _process_handles:
+                    process.close()  # Release Windows process handles as well.
         finally:
             receive.close()
             send.close()

@@ -8,6 +8,7 @@ from django.db.models.functions import Coalesce
 from django.utils import timezone
 
 from .checker_jobs import MAX_ATTEMPTS
+from .checker_metrics import queue_metrics
 from .models import CheckerJob, CheckerRun, ScoreEvent, TeamService
 from .roster_services import round_setup_issue
 from .services import setup_editable
@@ -138,6 +139,7 @@ def competition_overview(competition):
         "setup_editable": setup_editable(competition),
         "start_issue": round_setup_issue(competition, team_count, len(selected_services)),
         "queue": queue, "queue_total": sum(queue.values()),
+        "timings": queue_metrics(jobs) if game_round and game_round.checker_backend == "http" else {},
         "overdue": jobs.filter(state__in=("running", "pending"), deadline__lte=timezone.now()).count(),
         "jobs": log, "events": recent_events(competition),
         "recovering": recovering, "more_recovering": more_recovering, "max_attempts": MAX_ATTEMPTS,
