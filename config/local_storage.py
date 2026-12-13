@@ -46,12 +46,17 @@ def check_private(path):
         raise SetupError("Restrict platform files to the operator account.")
 
 
+def create_private_directory(root, *, parents=False):
+    root.mkdir(mode=0o700, parents=parents, exist_ok=False)
+    if os.name == "nt":
+        windows_acl(root, create=True)
+    check_private(root)
+
+
 def initialize():
     root = directory()
     if not root.exists():
-        root.mkdir(mode=0o700, parents=True)
-        if os.name == "nt":
-            windows_acl(root, create=True)
+        create_private_directory(root, parents=True)
     check_private(root)
     if not any(root.iterdir()):
         for name, value in (("django.key", secrets.token_hex(48).encode()), ("checker.key", Fernet.generate_key())):

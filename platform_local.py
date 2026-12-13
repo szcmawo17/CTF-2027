@@ -6,12 +6,13 @@ import signal
 import subprocess
 import sys
 import time
+import warnings
 from contextlib import closing, contextmanager
-from getpass import getpass
+from getpass import GetPassWarning, getpass
 from pathlib import Path
 from threading import Event, Thread
 
-from config.local_storage import SetupError, check_private, directory, initialize
+from config.local_storage import SetupError, check_private, directory, initialize, load_keys
 
 
 ROOT = Path(__file__).resolve().parent
@@ -35,7 +36,7 @@ def operator_lock():
         yield
 
 
-def check_schema():
+def check_schema(*, exact=False):
     from django.db import connection
     from django.db.migrations.executor import MigrationExecutor
 
@@ -44,6 +45,8 @@ def check_schema():
         raise SetupError("Database missing. Initialize a new installation or restore its backup.")
     check_private(database)
     executor = MigrationExecutor(connection)
+    if exact and executor.loader.applied_migrations.keys() - executor.loader.disk_migrations.keys():
+        raise SetupError("Unknown migrations. Use the application version matching the backup.")
     if executor.migration_plan(executor.loader.graph.leaf_nodes()):
         raise SetupError("Pending migrations. Back up the installation and migrate it before starting.")
 
@@ -78,16 +81,11 @@ def create_organizer():
     print("Organizer created.")
 
 
-def preflight():
-    from django.core.management import call_command
+def check_registrations():
     from django.core.exceptions import ValidationError
     from competitions.checker_secrets import unseal
-    from competitions.infrastructure import get_docker_client
     from competitions.models import CheckerEndpoint, Service
-    from competitions.training_infrastructure import RUNTIME_IMAGES
 
-    check_schema()
-    call_command("check")
     if set(Service.HTTP_RUNTIMES) - set(Service.objects.values_list("runtime", flat=True)):
         raise SetupError("Incomplete HTTP service catalog. Run init.")
     try:
@@ -95,6 +93,16 @@ def preflight():
             unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
     except ValidationError:
         raise SetupError("Cannot verify registered instances. Restore the matching checker key and database.") from None
+
+
+def preflight():
+    from django.core.management import call_command
+    from competitions.infrastructure import get_docker_client
+    from competitions.training_infrastructure import RUNTIME_IMAGES
+
+    check_schema()
+    call_command("check")
+    check_registrations()
     for role in COMPONENTS:
         log = directory() / f"{role}.log"
         if log.exists() or log.is_symlink():
@@ -217,12 +225,107 @@ def supervise(port):
                     raise SetupError(f"{role} exited abnormally. Check {role}.log.")
 
 
+def interactive_terminal():
+    if not sys.stdin.isatty():
+        return False
+    if os.name == "nt":
+        # Windows reports NUL as a tty. Only a console can read a hidden passphrase.
+        import pywintypes
+        import win32console
+        try:
+            win32console.GetStdHandle(win32console.STD_INPUT_HANDLE).GetConsoleMode()
+        except pywintypes.error:
+            return False
+    return True
+
+
+def archive_password(*, confirm=False):
+    if not interactive_terminal():
+        raise SetupError("Use an interactive terminal for the backup passphrase.")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", GetPassWarning)
+        password = getpass("Backup passphrase: ")
+        if confirm:
+            if len(password.strip()) < 16:
+                raise SetupError("Use a separate backup passphrase of at least 16 characters.")
+            if password != getpass("Repeat backup passphrase: "):
+                raise SetupError("Passphrases do not match.")
+    return password
+
+
+def inspect_snapshot(stage, *, preparing):
+    """This CLI process initializes Django once, exclusively against the private copy."""
+    os.environ["CTF_LOCAL_HOME"] = str(stage)
+    import django
+    django.setup()
+    from django.contrib.sessions.models import Session
+    from django.db import connection, connections, transaction
+    from competitions.installation_audit import installation_report
+    from competitions.models import ProcessHeartbeat
+
+    try:
+        if connection.settings_dict["NAME"] != stage / "platform.sqlite3":
+            raise SetupError("Recovery requires an independent temporary database.")
+        check_schema(exact=True)
+        check_registrations()
+        if preparing:
+            with transaction.atomic():
+                Session.objects.all().delete()
+                ProcessHeartbeat.objects.all().delete()
+        elif Session.objects.exists() or ProcessHeartbeat.objects.exists():
+            raise SetupError("Unexpected session or process state in backup.")
+        return installation_report()
+    finally:
+        connections.close_all()
+
+
+def recovery_command(args):
+    from config import local_backup as backup
+
+    archive = None
+    if args.archive:
+        archive = backup.external_path(args.archive, new=args.action == "backup")
+        if archive.suffix.lower() != ".ctfbak":
+            raise SetupError("Use the .ctfbak extension for local backups.")
+        if args.action != "backup" and not archive.is_file():
+            raise SetupError("Backup file not found.")
+    target = backup.external_path(args.target, new=True) if args.target else None
+    if args.action == "backup" and archive.is_relative_to(directory()):
+        raise SetupError("Store the backup outside the installation.")
+    created = None
+    with backup.staging_directory(target.parent if target else None) as stage:
+        if args.action in ("audit", "backup"):
+            load_keys()  # Never create a launcher lock in an uninitialized directory.
+            with operator_lock():
+                password = archive_password(confirm=True) if archive else None
+                backup.snapshot(stage)
+                report = inspect_snapshot(stage, preparing=True)
+                if archive:
+                    created = backup.write_archive(stage, archive, password, report)
+        else:
+            created, expected = backup.unpack_archive(stage, archive, archive_password())
+            report = inspect_snapshot(stage, preparing=False)
+            if report != expected:
+                raise SetupError("The restored standings or history differ from the backup report.")
+            if target:
+                backup.publish_installation(stage, target)
+    print(f"{args.action} OK" + (f" | snapshot {created}" if created else ""))
+    print(" ".join(f"{key}={value}" for key, value in report.items()))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("init", "organizer", "check", "start", "child"))
+    parser.add_argument("action", choices=("init", "organizer", "check", "start", "child",
+                                           "audit", "backup", "verify-backup", "restore"))
+    parser.add_argument("archive", nargs="?", type=Path, help="Absolute .ctfbak path outside Git")
+    parser.add_argument("--target", type=Path, help="New installation directory for restore")
     parser.add_argument("--port", type=int, default=8000)
     parser.add_argument("--role", choices=COMPONENTS, help=argparse.SUPPRESS)
     args = parser.parse_args()
+    if (args.action in ("backup", "verify-backup", "restore")) != bool(args.archive):
+        parser.error("Only backup, verify-backup and restore require an archive path.")
+    if (args.action == "restore") != bool(args.target):
+        parser.error("Only restore requires --target with a new directory.")
     if args.action == "child" and not args.role:
         parser.error("Missing component role.")
     if not 1024 <= args.port <= 65535:
@@ -230,6 +333,9 @@ def main():
     os.environ["DJANGO_SETTINGS_MODULE"] = "config.local_settings"
     if os.name != "nt":
         os.umask(0o077)
+    if args.action in ("audit", "backup", "verify-backup", "restore"):
+        recovery_command(args)
+        return
     if args.action == "init":
         initialize()
     import django

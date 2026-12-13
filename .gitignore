@@ -17,6 +17,7 @@ media/
 !.env.example
 *.pem
 *.key
+*.ctfbak
 
 # Editors
 .vscode/

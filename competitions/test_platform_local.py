@@ -16,7 +16,7 @@ from unittest.mock import patch
 from config import local_storage
 
 
-class LocalInstallationTests(unittest.TestCase):
+class LocalInstallationCase(unittest.TestCase):
     def setUp(self):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
@@ -25,10 +25,13 @@ class LocalInstallationTests(unittest.TestCase):
         self.command = [sys.executable, "-u", str(Path(__file__).resolve().parents[1] / "platform_local.py")]
 
     def cli(self, *args, ok=True):
-        result = subprocess.run(self.command + list(args), env=self.env, capture_output=True, timeout=40)
+        result = subprocess.run(self.command + list(args), env=self.env, input=b"",
+                                capture_output=True, timeout=40)
         self.assertEqual(result.returncode == 0, ok, result.stderr)
         return result.stdout + result.stderr
 
+
+class LocalInstallationTests(LocalInstallationCase):
     def test_keys_and_catalog_are_stable_and_migrations_explicit(self):
         self.cli("init")
         keys = [self.root / name for name in ("django.key", "checker.key")]
