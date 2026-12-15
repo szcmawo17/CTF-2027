@@ -41,6 +41,10 @@ def deploy_competition_services(competition):
 
     create_team_services(competition)
 
+    if competition.automatic:
+        from .managed_instances import deploy_automatic
+        return deploy_automatic(competition)
+
     team_services = list(TeamService.objects.filter(
         participation__competition=competition,
         participation__is_active=True,

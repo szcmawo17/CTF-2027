@@ -1,9 +1,13 @@
 """Docker lifecycle for ordinary automatic tournaments, scoped to one launch."""
 import time
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
+from itertools import batched
 
 import docker
 from django.core.exceptions import ObjectDoesNotExist, ValidationError
+from django.db import connection
+from django.views.decorators.debug import sensitive_variables
 from requests.exceptions import RequestException
 
 from .checker_http import HTTPChecker, ProtocolFailure
@@ -11,7 +15,13 @@ from .infrastructure import LOCAL_ENGINE, get_docker_client
 from .models import Competition, TeamService
 from .mutation import serialized_mutation
 from .services import require_organizer
-from .training_infrastructure import _validated_port, container_options, has_training_limits
+from .training_infrastructure import (
+    RUNTIME_IMAGES, _prepare, _record, _validated_port, container_options, has_training_limits,
+)
+from .checker_secrets import unseal
+
+
+DOCKER_CONCURRENCY = 3
 
 
 def identity(service):
@@ -143,6 +153,58 @@ def launch_instance(client, image, service, endpoint, token):
             time.sleep(.2)
 
 
+@sensitive_variables()
+def _launch(service, image_id, token):
+    # All relations used by identity() were resolved on the database thread.
+    with closing(get_docker_client()) as client:
+        container, port = launch_instance(client, image_id, service, service.checker_endpoint, token)
+        return container.id, port
+
+
+@sensitive_variables()
+def deploy_automatic(competition):
+    """Only the Docker calls run in parallel. Drain a batch before rollback."""
+    if connection.in_atomic_block:
+        raise RuntimeError("Docker cannot run inside a database transaction")
+    services = list(instances(competition).order_by("pk"))
+    if not services or any(s.container_id for s in services):
+        raise ValidationError("Требуется сверка экземпляров перед запуском.")
+    with closing(get_docker_client()) as client:
+        images = {runtime: client.images.get(RUNTIME_IMAGES[runtime]).id
+                  for runtime in {s.service.runtime for s in services}}
+    attempted = []
+    try:
+        with ThreadPoolExecutor(max_workers=DOCKER_CONCURRENCY) as pool:
+            for batch in batched(services, DOCKER_CONCURRENCY):
+                prepared = []
+                for service in batch:
+                    endpoint = _prepare(service)
+                    if endpoint.container_id:
+                        raise ValidationError("Требуется сверка регистрации экземпляра.")
+                    service.checker_endpoint = endpoint
+                    token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
+                    prepared.append((service, images[service.service.runtime], token))
+                attempted.extend(batch)
+                tasks = [pool.submit(_launch, *args) for args in prepared]
+                failure = None
+                for service, task in zip(batch, tasks):
+                    try:
+                        container_id, port = task.result()
+                        _record(service, service.checker_endpoint, container_id, port)
+                    except Exception as error:
+                        failure = error
+                if failure:
+                    raise failure
+    except Exception:
+        # launch_instance retains the verified ID even when readiness or the
+        # subsequent DB write fails. Never stop a previous launch by name.
+        for service in reversed(attempted):
+            if service.container_id:
+                status = _stop_instance(service, rollback=True)
+                TeamService.objects.filter(pk=service.pk, container_id=service.container_id).update(status=status)
+        raise
+
+
 @serialized_mutation
 def request_stop(competition, actor):
     require_organizer(actor)
@@ -174,25 +236,34 @@ def registered_container(client, service):
     return container
 
 
+def _stop_instance(service, *, rollback=False):
+    try:
+        with closing(get_docker_client()) as client:
+            if rollback:
+                container = client.containers.get(service.container_id)
+                verify_container(container, service)
+                if container.id != service.container_id:
+                    return "review"
+            else:
+                container = registered_container(client, service)
+            verify_topology(client, service, container)
+            if container.status == "running":
+                container.stop(timeout=5)
+                container.reload()
+            return "stopped" if container.status == "exited" else "review"
+    except (docker.errors.DockerException, RequestException, ValidationError, ObjectDoesNotExist, OSError):
+        return "review"
+
+
 def stop_finished(competition):
     pending = Competition.objects.filter(pk=competition.pk, automatic=True, status="finished", shutdown_state="pending")
     if not pending.exists():
         return
-    failed = False
-    try:
-        with closing(get_docker_client()) as client:
-            for service in instances(competition):
-                try:
-                    container = registered_container(client, service)
-                    if container.status == "running":
-                        container.stop(timeout=5)
-                        container.reload()
-                    if container.status != "exited":
-                        raise ValidationError("Остановка не подтверждена.")
-                    TeamService.objects.filter(pk=service.pk, container_id=container.id).update(status="stopped")
-                except (docker.errors.DockerException, RequestException, ValidationError):
-                    failed = True
-                    TeamService.objects.filter(pk=service.pk).update(status="review")
-    except (docker.errors.DockerException, RequestException):
-        failed = True
+    services = list(instances(competition))
+    failed = not services
+    with ThreadPoolExecutor(max_workers=DOCKER_CONCURRENCY) as pool:
+        for service, status in zip(services, pool.map(_stop_instance, services)):
+            written = TeamService.objects.filter(pk=service.pk, container_id=service.container_id).update(status=status)
+            if status != "stopped" or not written:
+                failed = True
     pending.update(shutdown_state="review" if failed else "stopped")

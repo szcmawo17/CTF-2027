@@ -160,11 +160,27 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
 
 
 def main():
-    from waitress import serve
+    import signal
+    from threading import Event
+    from waitress import create_server, wasyncore
+
     app = create_app(database="/data/notes.sqlite3", token=os.environ["CHECKER_TOKEN"],
                      instance_id=os.environ["CHECKER_INSTANCE"], runtime=os.environ.get("TRAINING_RUNTIME", "training_http"))
     request_limit = app.config.get("MEMO_REQUEST_LIMIT", app.config["MAX_CONTENT_LENGTH"])
-    serve(app, host="0.0.0.0", port=5000, threads=4, max_request_body_size=request_limit, channel_timeout=10)
+    # This process is PID 1 in the training image. Handle Docker's SIGTERM
+    # explicitly and leave time for in-flight database writes before SIGKILL.
+    stop = Event()
+    signal.signal(signal.SIGTERM, lambda *_: stop.set())
+    sockets = {}
+    server = create_server(app, host="0.0.0.0", port=5000, threads=4, map=sockets,
+                           max_request_body_size=request_limit, channel_timeout=10)
+    try:
+        while not stop.is_set():
+            wasyncore.loop(timeout=.2, map=sockets, count=1)
+    finally:
+        server.close()
+        server.task_dispatcher.shutdown(timeout=3)
+        wasyncore.close_all(map=sockets)
 
 
 if __name__ == "__main__":

@@ -108,8 +108,8 @@ class CompetitionDeploymentTests(SimpleTestCase):
             Mock(pk=3, container_id=""),
         ]
 
-        competition = Mock()
-        competition.participations.exists.return_value = True
+        competition = Mock(automatic=False)
+        competition.participations.filter.return_value.exists.return_value = True
         competition.services.exists.return_value = True
 
         mock_filter.return_value = services
