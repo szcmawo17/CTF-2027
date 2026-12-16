@@ -11,6 +11,7 @@ from .checker_http import HTTPResult, bounded_http
 from .checker_jobs import claim_job, maintain_jobs, record_result
 from .checker_protocol import MAX_CONCURRENCY
 from .checker_secrets import unseal
+from .game_targets import classic_game
 from .models import CheckerJob, FlagMaterial, Round
 
 
@@ -18,7 +19,9 @@ from .models import CheckerJob, FlagMaterial, Round
 def _prepare(claim):
     if connection.in_atomic_block:
         raise RuntimeError("HTTP checker cannot run inside a database transaction")
-    job = CheckerJob.objects.select_related("endpoint", "flag__round", "flag__team_service__service").get(pk=claim.job_id)
+    job = CheckerJob.objects.select_related(
+        "endpoint", "flag__round__competition", "flag__team_service__service"
+    ).get(pk=claim.job_id)
     if job.state != "running" or job.lease != claim.lease or job.lease_until <= timezone.now():
         return HTTPResult("ERROR", "expired")
     endpoint, service = job.endpoint, job.flag.team_service
@@ -30,7 +33,8 @@ def _prepare(claim):
         token = unseal(endpoint.token_ciphertext, f"endpoint:{endpoint.instance_id}")
         payload = {"port": job.port, "instance": str(job.instance_id), "token": token, "runtime": service.service.runtime,
                    "expires_at": job.flag.round.expires_at.timestamp(), "operation": job.operation,
-                   "flag": job.flag_id, "team_service": service.pk, "digest": job.flag.digest}
+                   "flag": job.flag_id, "team_service": service.pk, "digest": job.flag.digest,
+                   "classic": classic_game(job.flag.round.competition)}
         if job.operation == "put_flag":
             material = FlagMaterial.objects.get(flag=job.flag, expires_at__gt=timezone.now())
             payload["value"] = unseal(material.ciphertext, f"flag:{job.flag_id}")

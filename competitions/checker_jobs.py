@@ -17,7 +17,9 @@ LEASE_SECONDS = 20
 MAX_ATTEMPTS = 3
 CHECK_GRACE_SECONDS = 60
 TERMINAL = ("done", "expired")
-SAFE_CODES = {"memo", "manifest", "comparison", "public_list", "public_detail", "", "unreachable", "response", "authentication", "identity", "timeout", "transport", "checker", "worker_exit", "endpoint", "secret", "expired", "lease_exhausted", "put_failed"}
+SAFE_CODES = {"memo", "manifest", "comparison", "public_list", "public_detail", "", "unreachable", "response",
+              "authentication", "identity", "timeout", "transport", "checker", "worker_exit", "endpoint",
+              "secret", "expired", "lease_exhausted", "put_failed", "classic_image"}
 
 
 def _new_job(flag, endpoint, operation, deadline):

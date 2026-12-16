@@ -1,8 +1,13 @@
 """Transport for the participant gateway. No Django session or user-provided origin."""
+import hmac
 import http.client
+import json
 import re
+import time
 from dataclasses import dataclass
 from urllib.parse import urlencode
+
+from training_service import arena_protocol
 
 from .checker_http import HTTPChecker
 from .checker_protocol import ProtocolFailure
@@ -57,10 +62,35 @@ def fetch_public(port, instance, token, runtime, method, path, values):
         connection.close()
 
 
+def fetch_arena(port, instance, token, runtime, record, action, ref):
+    """A signed read on a single registered game record. No forwarded credentials."""
+    if not arena_protocol.allowed(runtime, action, ref):
+        return None
+    HTTPChecker(port, instance, token, None, runtime)._identify()
+    message = arena_protocol.make_request(token, instance, runtime, action, record, ref)
+    connection = http.client.HTTPConnection("127.0.0.1", port, timeout=3)
+    try:
+        connection.request("POST", "/arena/" + action, json.dumps(message), {"Content-Type": "application/json"})
+        response = connection.getresponse()
+        if response.status not in (200, 403, 404, 409):
+            return None
+        data = response.read(MAX_RESPONSE + 1)
+        expected_type = "application/octet-stream" if action == "download" and response.status == 200 else "text/html"
+        proof = response.getheader("X-Game-Proof", "")
+        if (not data or len(data) > MAX_RESPONSE or time.time() >= message["until"]
+                or response.headers.get_content_type() != expected_type or not proof.isascii()
+                or not hmac.compare_digest(proof, arena_protocol.sign_reply(
+                    token, instance, runtime, action, message, response.status, data))):
+            return None
+        return PublicReply(response.status, expected_type, data)
+    finally:
+        connection.close()
+
+
 def gateway_child(send, payload):
     with send:
         try:
-            reply = fetch_public(**payload)
+            reply = fetch_arena(**payload) if "record" in payload else fetch_public(**payload)
         except (OSError, ValueError, ProtocolFailure, http.client.HTTPException):
             reply = None
         send.send(reply)

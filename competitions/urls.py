@@ -4,6 +4,9 @@ from . import game_views, gateway, organizer_views, report_views, views
 
 
 urlpatterns = [
+    path("<int:competition_id>/game/opponents/<int:target>/", gateway.opponent_app, name="opponent_app"),
+    path("<int:competition_id>/game/opponents/<int:target>/<slug:action>/", gateway.opponent_app,
+         name="opponent_operation"),
     path("<int:competition_id>/apps/<int:service_id>/", gateway.team_app, name="team_app"),
     path("<int:competition_id>/apps/<int:service_id>/<path:operation>", gateway.team_app, name="team_operation"),
     path("manage/", organizer_views.manage_competitions, name="manage_competitions"),

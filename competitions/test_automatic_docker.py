@@ -57,7 +57,7 @@ class AutomaticDockerTests(unittest.TestCase):
         host.get(create)
         services = [Service.objects.create(name=runtime, runtime=runtime) for runtime in Service.HTTP_RUNTIMES]
         post(host, create, name="Field Cup", description="Automatic", automatic="on", round_count=3,
-             round_seconds=30, stop_after_finish="on", services=[s.pk for s in services])
+             round_seconds=45, stop_after_finish="on", services=[s.pk for s in services])
         game = Competition.objects.get()
         self.assertTrue(game.automatic)
 
@@ -148,6 +148,37 @@ class AutomaticDockerTests(unittest.TestCase):
                     self.assertEqual(target.exec_run(["python", "-c", check]).exit_code, 0)
                 archive = instances(game).get(service__runtime="release_http", participation__team__name="South")
                 container = registered_container(client, archive)
+
+                def check_publications(current, protected):
+                    # Check visibility in the listings only. No document, stamp or submission is needed.
+                    guest = captains["South"]
+                    screen = guest.get(reverse("game_detail", args=[game.pk])).content.decode()
+                    flags = current.flags.filter(team_service__participation__team__name="North")
+                    self.assertEqual(flags.count(), 3)
+                    for flag in flags.select_related("team_service__service"):
+                        path = reverse("opponent_app", args=[game.pk, flag.pk])
+                        self.assertIn(path, screen)
+                        self.assertEqual(north.get(path).status_code, 404)
+                        page = guest.get(path)
+                        self.assertEqual(page.status_code, 200)
+                        runtime = flag.team_service.service.runtime
+                        if runtime == "training_http":
+                            self.assertIn(path + "shared/", page.content.decode())
+                            listing = guest.get(path + "shared/")
+                            link = "brief/"
+                        elif runtime == "catalog_http":
+                            self.assertIn(path + "lookup/", page.content.decode())
+                            sku = re.search(rb"<code>(lot-[0-9a-f]{8})</code>", page.content)
+                            self.assertIsNotNone(sku)
+                            listing = guest.get(path + "lookup/", {"ref": sku[1].decode()})
+                            link = "lot/"
+                        else:
+                            listing = page
+                            link = "manifest/"
+                        self.assertEqual(listing.status_code, 200)
+                        self.assertEqual(path + link in listing.content.decode(), not protected)
+                    print("Guest listings", current.number, "restricted" if protected else "visible", flush=True)
+
                 worker = subprocess.Popen([sys.executable, "manage.py", "checker_worker", "--watch", "--max-jobs", "54"])
                 from .scheduler import recent_processes
                 wait_until(lambda: "worker" in recent_processes())
@@ -158,6 +189,8 @@ class AutomaticDockerTests(unittest.TestCase):
                     wait_until(lambda: current.flags.filter(state="installed").count() == 6)
                     if number == 1:
                         action("pause")
+                        check_publications(current, protected=False)
+                    if number == 2:
                         for item in instances(game).filter(participation__team__name="North"):
                             post(captains["North"], reverse("game_apply_defense", args=[game.pk, item.pk]))
                             self.assertTrue(item.checker_endpoint.defense_actions.filter(state="confirmed").exists())
@@ -166,6 +199,8 @@ class AutomaticDockerTests(unittest.TestCase):
                         self.assertEqual(memo("delete", key=key).status_code, 200)
                         self.assertIn("Atlas", north.get(catalog + "?q=atlas").content.decode())
                         self.assertEqual(north.get(releases + "SHA256SUMS").status_code, 200)
+                    if number >= 2:
+                        check_publications(current, protected=True)
                     if number == 2:
                         change = """import sqlite3
 with sqlite3.connect('/data/notes.sqlite3') as db:
@@ -176,6 +211,8 @@ with sqlite3.connect('/data/notes.sqlite3') as db:
                     jobs = CheckerJob.objects.filter(flag__round=current, state="done")
                     self.assertEqual(jobs.count(), 18)
                     self.assertEqual(jobs.filter(result="OK").count(), 17 if number == 2 else 18)
+                    self.assertEqual(jobs.filter(operation="put_flag", result="OK").count(), 6)
+                    self.assertEqual(jobs.filter(operation="get_flag", result="OK").count(), 6)
                     if number == 2:
                         self.assertTrue(jobs.filter(flag__team_service=archive, operation="check_service",
                                                     result="MUMBLE", error_code="manifest").exists())

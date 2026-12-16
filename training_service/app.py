@@ -11,6 +11,7 @@ from pathlib import Path
 
 from flask import Flask, jsonify, render_template, request
 
+from training_service import arena
 from training_service.defense_protocol import proof
 from training_service.storage import public_reader
 
@@ -25,6 +26,7 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
     with closing(sqlite3.connect(path)) as db, db:
         db.execute("CREATE TABLE IF NOT EXISTS notes (id INTEGER PRIMARY KEY, value TEXT NOT NULL, expires_at REAL NOT NULL)")
         db.execute("CREATE TABLE IF NOT EXISTS defense (id INTEGER PRIMARY KEY CHECK(id = 1))")
+        arena.initialize(db)
         if runtime == "training_http":
             db.execute("CREATE TABLE IF NOT EXISTS public_notes (id INTEGER PRIMARY KEY, title TEXT NOT NULL, body TEXT NOT NULL)")
             db.execute("INSERT OR IGNORE INTO public_notes VALUES (0, ?, ?)", ("Field notes", "Welcome to Notes"))
@@ -33,6 +35,7 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             initialize_catalog(db)
     app = Flask(__name__)
     app.config.update(MAX_CONTENT_LENGTH=2048, DEBUG=False)
+    app.register_blueprint(arena.arena(path, token, instance, runtime))
 
     @app.before_request
     def authenticate():
@@ -54,6 +57,7 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
             with db:
                 # Short grace period for get_flag after the attack deadline.
                 db.execute("DELETE FROM notes WHERE expires_at < ?", (time.time() - 120,))
+                db.execute("DELETE FROM arena_records WHERE expires_at < ?", (time.time() - 120,))
                 yield db
         finally:
             db.close()
@@ -74,20 +78,33 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
                 or not isinstance(value, str) or not re.fullmatch(r"CTF\{[0-9a-f]{64}\}", value)
                 or type(expiry) not in (int, float) or not time.time() < expiry <= time.time() + 3600):
             return jsonify(error="invalid"), 400
+        classic = body.get("classic", False)
+        if type(classic) is not bool:
+            return jsonify(error="invalid"), 400
         with connect() as db:
-            old = db.execute("SELECT value, expires_at FROM notes WHERE id=?", (record_id,)).fetchone()
-            if old is not None and old != (value, expiry):
+            ordinary = db.execute("SELECT value, expires_at FROM notes WHERE id=?", (record_id,)).fetchone()
+            game = arena.stored(db, runtime, record_id)
+            old, other = (game, ordinary) if classic else (ordinary, game)
+            if other or (old and old != (value, expiry)):
                 return jsonify(error="conflict"), 409
+            if classic:
+                if not old:
+                    arena.install(db, runtime, record_id, value, expiry)
+                return jsonify(stored=True, classic=True)
             db.execute("INSERT OR IGNORE INTO notes VALUES (?, ?, ?)", (record_id, value, expiry))
         return jsonify(stored=True)
 
     @app.post("/checker/get")
     def get():
-        record_id = data().get("id")
+        body = data()
+        record_id = body.get("id")
         if type(record_id) is not int or not 0 < record_id < 2**63:
             return jsonify(error="invalid"), 400
         with connect() as db:
-            row = db.execute("SELECT value FROM notes WHERE id=?", (record_id,)).fetchone()
+            if body.get("classic") is True:
+                row = arena.stored(db, runtime, record_id)
+            else:
+                row = db.execute("SELECT value FROM notes WHERE id=?", (record_id,)).fetchone()
         return (jsonify(value=row[0]), 200) if row else (jsonify(error="missing"), 404)
 
     @app.post("/checker/health")
@@ -113,6 +130,7 @@ def create_app(*, database, token, instance_id, runtime="training_http"):
                 from training_service.releases import seal_archive
                 if not seal_archive(db):
                     return jsonify(error="manifest mismatch"), 409
+            arena.protect(db, runtime)
             db.execute("INSERT OR IGNORE INTO defense VALUES (1)")
         # The transaction has committed before the confirmation is signed.
         return jsonify(proof=proof(token, "confirmed", instance, runtime, nonce))

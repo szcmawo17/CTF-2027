@@ -36,6 +36,16 @@
 {% for result in own_results %}<tr><th scope="row">{{ result.flag__team_service__service__name }}</th><td><span class="badge {{ result.put_status|default:'pending' }}">{{ result.put_status|default:"Ожидает worker" }}</span></td><td><span class="badge {{ result.get_status|default:'pending' }}">{{ result.get_status|default:"Ожидает завершения" }}</span></td><td><span class="badge {{ result.service_status|default:'pending' }}">{{ result.service_status|default:"Ожидает завершения" }}</span></td></tr>
 {% empty %}<tr><td colspan="4" class="empty">Проверок пока нет.</td></tr>{% endfor %}</tbody></table></div>
 <p class="hint">OK — успешно · DOWN — недоступен · MUMBLE — неверный ответ или потеря флага · ERROR — ошибка проверки</p></section>
+{% if opponent_apps %}
+<section class="panel">
+  <h2>Игровые публикации соперников</h2>
+  <p>Открыты только материалы текущего раунда. Их видимость определяет само приложение.
+  Если нашли обе метки одной записи, соедините их по порядку без пробелов внутри <code>CTF{…}</code>.</p>
+  <ul class="ledger">{% for app in opponent_apps %}
+    <li><a href="{% url 'opponent_app' competition.pk app.flag_id %}">{{ app.owner }} · {{ app.application }}</a></li>
+  {% endfor %}</ul>
+</section>
+{% endif %}
 <div class="cards"><section class="panel">
 {% if competition.play_mode == "practice" %}
 <h2>Практика защиты</h2><p>Проверьте работу приложений до и после защиты. Захваты отключены.</p>
@@ -55,6 +65,9 @@
 {% else %}<p>Приём флагов закрыт.</p>{% endif %}
 {% endif %}</section>
 <section class="panel"><p class="kicker">Капитан команды</p><h2>Защита сервисов</h2>
+{% if competition.automatic and competition.play_mode == "classic" %}
+<p>Политика также закрывает игровые записи выбранного сервиса для гостей до конца турнира. Успешные захваты сохраняются.</p>
+{% endif %}
 {% for item in defendable %}<form method="post" action="{% url 'game_apply_defense' competition.id item.id %}">{% csrf_token %}
 <p id="policy-{{ item.pk }}">{% if item.service.runtime == "training_http" %}Ключи для совместного чтения будут отозваны, выдача новых закроется. Ключи владельцев продолжат работать.{% elif item.service.runtime == "catalog_http" %}Поиск и расчёты продолжат работать через соединение с правом чтения публичного каталога.{% elif item.service.runtime == "release_http" %}Сервис сверит файлы с манифестом и запретит изменения опубликованного архива.{% endif %}</p>
 <button class="quiet" aria-describedby="policy-{{ item.pk }}">Применить защиту — {{ item.service.name }}</button></form>{% empty %}<p>{% if player.role == "captain" %}Сейчас нет сервисов, доступных для защиты.{% else %}Применение защиты доступно капитану.{% endif %}</p>{% endfor %}</section>

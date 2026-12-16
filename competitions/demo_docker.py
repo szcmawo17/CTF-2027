@@ -33,6 +33,7 @@ def build_image(client, run, tag):
     with io.BytesIO() as context:
         with tarfile.open(fileobj=context, mode="w") as archive:
             for name in ("Dockerfile", "requirements.txt", "__init__.py", "app.py", "defense_protocol.py",
+                         "arena.py", "arena_protocol.py", "templates/arena.html",
                          "storefront.py", "memos.py", "releases.py", "storage.py", "templates/catalog.html", "templates/notes.html",
                          "templates/memos.html", "templates/releases.html", "static/team-service.css"):
                 archive.add(source / name, arcname=name, recursive=False)

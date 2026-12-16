@@ -7,10 +7,10 @@ from typing import Callable
 
 from django.core.exceptions import ValidationError
 from django.db.models import F, Q
-from django.utils import timezone
 from django.utils.crypto import salted_hmac
 from django.views.decorators.debug import sensitive_variables
 
+from .game_targets import live_installations
 from .models import CheckerJob, Competition, DefenseAction
 
 
@@ -118,25 +118,13 @@ def round_cases(game, started):
 
 def targets(game, player, now=None):
     """The committed PUT is the registration for an instance in this round."""
-    now = now or timezone.now()
-    if (game.play_mode != "investigation" or not game.automatic or not game.roster_verified
-            or not game.roster_frozen_at or game.status != "running" or game.launch_state != "idle"
-            or player.competition_id != game.pk):
+    if game.play_mode != "investigation":
         return CheckerJob.objects.none()
     allowed = Q(pk__in=[])
     for key in game.case_types:
         if key in SCENARIOS:
             allowed |= Q(flag__case_type=key, flag__team_service__service__runtime=SCENARIOS[key].runtime)
-    return CheckerJob.objects.filter(
-        allowed, operation="put_flag", state="done", result="OK", flag__state="installed",
-        flag__checker_run__put_status="OK", flag__round__competition=game, flag__round__state="open",
-        flag__round__checker_backend="http", flag__round__started_at__lte=now, flag__round__expires_at__gt=now,
-        flag__team_service__participation__competition=game, flag__team_service__participation__is_active=True,
-        flag__team_service__service__in=game.services.all(), flag__team_service__status="running",
-        endpoint__team_service_id=F("flag__team_service_id"), instance_id=F("endpoint__instance_id"),
-        port=F("endpoint__port"), container_id=F("endpoint__container_id"),
-        flag__team_service__host_port=F("port"), flag__team_service__container_id=F("container_id"),
-    ).exclude(container_id="").exclude(flag__team_service__participation_id=player.participation_id).exclude(
+    return live_installations(game, player, now).filter(allowed).exclude(
         flag__captures__attacker_id=player.participation_id
     ).select_related("flag__team_service__participation__team", "flag__team_service__service", "flag__round")
 

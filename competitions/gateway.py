@@ -1,4 +1,5 @@
-"""Serve only registered team applications through the authenticated Django origin."""
+"""Separate own applications from the signed, read-only match publications."""
+import re
 from html import escape
 from html.parser import HTMLParser
 from urllib.parse import urlsplit
@@ -13,11 +14,14 @@ from django.templatetags.static import static
 from django.urls import reverse
 from django.views.decorators.cache import never_cache
 from django.views.decorators.debug import sensitive_post_parameters, sensitive_variables
-from django.views.decorators.http import require_http_methods
+from django.views.decorators.http import require_GET, require_http_methods
+
+from training_service import arena_protocol
 
 from .checker_http import bounded_call
 from .checker_secrets import unseal
 from .game_services import player_for
+from .game_targets import classic_targets
 from .gateway_http import PublicReply, allowed, gateway_child
 from .models import Competition, Service
 
@@ -74,10 +78,28 @@ class ServicePage(HTMLParser):
             self.parts.append(escape(data))
 
 
-def render_reply(request, competition, service, path, reply):
+class ArenaPage(ServicePage):
+    """Only links in the configured game's vocabulary, never team app or checker paths."""
+    def local_link(self, value, method):
+        match = re.fullmatch(r"/([a-z]+)/(?:\?ref=([a-z0-9-]{1,24}))?", value or "")
+        if method != "GET" or not match:
+            raise ValueError
+        action, ref = match.groups()
+        # The catalog form supplies the reference when submitted.
+        if not (self.runtime == "catalog_http" and action == "lookup" and ref is None):
+            if not arena_protocol.allowed(self.runtime, action, ref or ""):
+                raise ValueError
+        return self.base + value[1:]
+
+
+def render_reply(request, competition, service, path, reply, *, target=None):
     if reply.content_type == "text/html":
-        base = reverse("team_app", args=[competition.pk, service.pk])
-        parser = ServicePage(service.service.runtime, base, get_token(request))
+        if target is None:
+            base = reverse("team_app", args=[competition.pk, service.pk])
+            parser = ServicePage(service.service.runtime, base, get_token(request))
+        else:
+            base = reverse("opponent_app", args=[competition.pk, target])
+            parser = ArenaPage(service.service.runtime, base, "")
         parser.feed(reply.body.decode("utf-8"))
         parser.close()
         if not parser.parts:
@@ -89,6 +111,11 @@ def render_reply(request, competition, service, path, reply):
                 f'<title>{escape(service.service.name)}</title><link rel="stylesheet" href="{css}">'
                 f'<nav><a href="{game}">← Вернуться в игру</a></nav>' + "".join(parser.parts) + "</html>")
         response = HttpResponse(page, status=reply.status)
+    elif target is not None:
+        if path != "download" or reply.status != 200 or reply.content_type != "application/octet-stream":
+            raise ValueError
+        response = HttpResponse(reply.body, content_type="application/octet-stream")
+        response["Content-Disposition"] = 'attachment; filename="round-release.txt"'
     elif reply.content_type == "application/json" and (path.startswith("/notes") or path == "/catalog"):
         response = HttpResponse(reply.body, status=reply.status, content_type="application/json")
     elif reply.status == 200 and ((path == "/SHA256SUMS" and reply.content_type == "text/plain")
@@ -143,3 +170,43 @@ def team_app(request, competition_id, service_id, operation=""):
     except (ValidationError, ValueError, OSError, RuntimeError):
         pass
     return HttpResponse("Экземпляр не ответил или вернул некорректные данные.", status=502)
+
+
+@sensitive_variables()
+@login_required
+@require_GET
+@never_cache
+def opponent_app(request, competition_id, target, action="index"):
+    if max(competition_id, target) >= 2**63 or set(request.GET) - {"ref"}:
+        raise Http404
+    refs = request.GET.getlist("ref")
+    if refs and (len(refs) != 1 or not refs[0]):
+        raise Http404
+    ref = refs[0] if refs else ""
+    competition = get_object_or_404(Competition, pk=competition_id, play_mode="classic", automatic=True)
+    player = player_for(competition, request.user)
+    job = get_object_or_404(classic_targets(competition, player).select_related(
+        "endpoint", "flag__team_service__service"), flag_id=target)
+    service = job.flag.team_service
+    runtime = service.service.runtime
+    if not arena_protocol.allowed(runtime, action, ref):
+        raise Http404
+    try:
+        token = unseal(job.endpoint.token_ciphertext, f"endpoint:{job.instance_id}")
+        reply = bounded_call(gateway_child, dict(port=job.port, instance=job.instance_id, token=token,
+            runtime=runtime, record=job.flag_id, action=action, ref=ref), 6)
+        if isinstance(reply, PublicReply):
+            # HTTP runs outside the transaction. Recheck the deadline, roster and
+            # exact installation before releasing any response to this session.
+            competition.refresh_from_db()
+            current = player_for(competition, request.user)
+            if (current.pk != player.pk or current.participation_id != player.participation_id
+                    or not classic_targets(competition, current).filter(
+                        pk=job.pk, flag_id=target, instance_id=job.instance_id, port=job.port,
+                        container_id=job.container_id, flag__team_service_id=service.pk,
+                        flag__team_service__service__runtime=runtime).exists()):
+                raise Http404
+            return render_reply(request, competition, service, action, reply, target=target)
+    except (ValidationError, ValueError, OSError, RuntimeError):
+        pass
+    return HttpResponse("Игровая публикация временно недоступна.", status=502)

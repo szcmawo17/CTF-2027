@@ -12,6 +12,7 @@ from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from .game_services import finish_round, open_round, player_for, submit_flag, team_score
+from .game_targets import classic_targets
 from .defense_services import apply_defense
 from .investigations import SCENARIOS, materials, targets
 from .models import Capture, CheckerRun, Competition, DefenseAction, ProcessHeartbeat, Round, ScoreEvent, Service
@@ -86,6 +87,11 @@ def game_detail(request, competition_id):
                 "flag__round", "flag__team_service__service", "flag__team_service__participation__team"
             ).order_by("-created_at", "-pk")[:40],
         }
+        if not getattr(settings, "PRIVATE_HOST", None):
+            workspace["opponent_apps"] = classic_targets(competition, player).order_by(
+                "flag__team_service__participation__team__name", "flag__team_service__service__name"
+            ).values("flag_id", owner=F("flag__team_service__participation__team__name"),
+                     application=F("flag__team_service__service__name"))
         past_results = CheckerRun.objects.filter(flag__team_service__participation=player.participation,
             flag__round__state="finished").order_by("-flag__round__number", "flag__team_service_id").values(
                 "flag__round__number", "flag__team_service__service__name", "put_status", "get_status", "service_status")[:30]

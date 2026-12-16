@@ -28,8 +28,9 @@ class HTTPResult:
 
 
 class HTTPChecker:
-    def __init__(self, port, instance_id, token, expires_at, runtime="training_http"):
+    def __init__(self, port, instance_id, token, expires_at, runtime="training_http", *, classic=False):
         self.runtime = runtime
+        self.classic = classic
         if type(port) is not int or not 1024 <= port <= 65535:
             raise ProtocolFailure("ERROR", "endpoint")
         self.port, self.instance_id = port, str(instance_id)
@@ -78,12 +79,17 @@ class HTTPChecker:
 
     def put_flag(self, team_service_id, flag_id, value):
         self._identify()
-        data = self._post("/checker/put", {"id": flag_id, "value": value, "expires_at": self.expires_at})
+        record = {"id": flag_id, "value": value, "expires_at": self.expires_at}
+        if self.classic:
+            record["classic"] = True
+        data = self._post("/checker/put", record)
+        if self.classic and data.get("classic") is not True:
+            raise ProtocolFailure("ERROR", "classic_image")
         return CheckerStatus.OK if data.get("stored") is True else CheckerStatus.MUMBLE
 
     def get_flag(self, team_service_id, flag_id, expected_digest):
         self._identify()
-        data = self._post("/checker/get", {"id": flag_id})
+        data = self._post("/checker/get", {"id": flag_id, "classic": True} if self.classic else {"id": flag_id})
         value = data.get("value")
         if not isinstance(value, str) or len(value) != 69:
             return CheckerStatus.MUMBLE
@@ -162,7 +168,8 @@ def perform_http(payload):
         runtime = payload.get("runtime", "training_http")
         if runtime not in SCENARIOS:
             return HTTPResult("ERROR", "checker")
-        checker = HTTPChecker(payload["port"], payload["instance"], payload["token"], payload["expires_at"], runtime)
+        checker = HTTPChecker(payload["port"], payload["instance"], payload["token"], payload["expires_at"],
+                              runtime, classic=payload.get("classic", False))
         op = payload["operation"]
         if op == "put_flag":
             status = checker.put_flag(payload["team_service"], payload["flag"], payload["value"])
