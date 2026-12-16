@@ -3,16 +3,18 @@ from django.contrib import messages
 from django.contrib.auth.decorators import login_required
 from django.core.exceptions import PermissionDenied, ValidationError
 from django.db import transaction
-from django.db.models import Exists, F, OuterRef
+from django.db.models import Exists, F, OuterRef, Sum
 from django.http import Http404
 from django.shortcuts import get_object_or_404, redirect, render
 from django.utils import timezone
 from django.views.decorators.debug import sensitive_post_parameters
+from django.views.decorators.cache import never_cache
 from django.views.decorators.http import require_GET, require_POST
 
 from .game_services import finish_round, open_round, player_for, submit_flag, team_score
 from .defense_services import apply_defense
-from .models import CheckerRun, Competition, DefenseAction, ProcessHeartbeat, Round, Service
+from .investigations import SCENARIOS, materials, targets
+from .models import Capture, CheckerRun, Competition, DefenseAction, ProcessHeartbeat, Round, ScoreEvent, Service
 from .organizer import competition_overview
 from .services import is_organizer, require_organizer
 from .standings import ranked_scoreboard
@@ -39,6 +41,7 @@ def organizer_overview(request, competition_id):
 
 @login_required
 @require_GET
+@never_cache
 def game_detail(request, competition_id):
     competition = get_object_or_404(Competition, pk=competition_id)
     organizer = is_organizer(request.user)
@@ -59,8 +62,30 @@ def game_detail(request, competition_id):
     history = ()
     past_results = ()
     points = None
+    workspace = {}
     if player:
         points = team_score(player.participation)
+        events = ScoreEvent.objects.filter(flag__round__competition=competition)
+        place = 1 + events.values("participation_id").annotate(
+            total=Sum("points")).filter(total__gt=points["total"]).count()
+        workspace = {
+            "place": place,
+            "targets": targets(competition, player).order_by(
+                "flag__team_service__participation__team__name", "flag__team_service_id").values(
+                    "flag_id", "flag__case_type", "flag__reinforced",
+                    "flag__team_service__participation__team__name"),
+            "own_services": player.participation.services.filter(service__in=competition.services.all()).select_related("service"),
+            "captures": player.captures.filter(attacker=player.participation,
+                flag__round__competition=competition).select_related(
+                "flag__round", "flag__team_service__service", "flag__team_service__participation__team"
+            ).order_by("-created_at", "-pk")[:20],
+            "lost": Capture.objects.filter(flag__round__competition=competition,
+                flag__team_service__participation=player.participation).select_related(
+                "flag__round", "flag__team_service__service", "attacker__team").order_by("-created_at")[:20],
+            "events": events.filter(participation=player.participation).select_related(
+                "flag__round", "flag__team_service__service", "flag__team_service__participation__team"
+            ).order_by("-created_at", "-pk")[:40],
+        }
         past_results = CheckerRun.objects.filter(flag__team_service__participation=player.participation,
             flag__round__state="finished").order_by("-flag__round__number", "flag__team_service_id").values(
                 "flag__round__number", "flag__team_service__service__name", "put_status", "get_status", "service_status")[:30]
@@ -88,7 +113,25 @@ def game_detail(request, competition_id):
             competition.status == "running" and game_round is not None
             and game_round.state == "open" and timezone.now() < game_round.expires_at
         ),
-        "captures": player.captures.order_by("-created_at")[:20] if player else [],
+        **workspace,
+    })
+
+
+@login_required
+@require_GET
+@never_cache
+def investigation(request, competition_id, target):
+    competition = get_object_or_404(Competition, pk=competition_id)
+    player = player_for(competition, request.user)
+    if target >= 2**63:
+        raise Http404
+    job = get_object_or_404(targets(competition, player), flag_id=target)
+    flag = job.flag
+    return render(request, "competitions/investigation.html", {
+        "competition": competition, "case": SCENARIOS[flag.case_type], "target": target,
+        "owner": flag.team_service.participation.team.name, "service_name": flag.team_service.service.name,
+        "game_round": flag.round, "reinforced": flag.reinforced, "rows": materials(job, player),
+        "server_time": timezone.now(),
     })
 
 
@@ -141,7 +184,7 @@ def game_finish_round(request, competition_id, round_id):
 def game_submit_flag(request, competition_id):
     competition = get_object_or_404(Competition, pk=competition_id)
     try:
-        result = submit_flag(competition, request.user, request.POST.get("flag", ""))
+        result = submit_flag(competition, request.user, request.POST.get("flag", ""), target=request.POST.get("target"))
     except ValidationError as error:
         messages.error(request, " ".join(error.messages))
     else:

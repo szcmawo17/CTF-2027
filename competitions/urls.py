@@ -16,6 +16,7 @@ urlpatterns = [
     path("<int:competition_id>/organizer/results.csv", report_views.organizer_scores_csv, name="organizer_scores_csv"),
     path("<int:competition_id>/game/defense/<int:service_id>/", game_views.game_apply_defense, name="game_apply_defense"),
     path("<int:competition_id>/game/", game_views.game_detail, name="game_detail"),
+    path("<int:competition_id>/game/cases/<int:target>/", game_views.investigation, name="investigation"),
     path("<int:competition_id>/scores/", game_views.game_scoreboard, name="game_scoreboard"),
     path("<int:competition_id>/game/open/", game_views.game_open_round, name="game_open_round"),
     path("<int:competition_id>/game/finish/<int:round_id>/", game_views.game_finish_round, name="game_finish_round"),

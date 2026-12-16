@@ -67,7 +67,8 @@ def history_digest():
     digest = hashlib.sha256()
     fields = {
         Round: ("competition_id", "number", "started_at", "finished_at", "checker_backend"),
-        Flag: ("round_id", "team_service_id", "state"),
+        Competition: ("play_mode", "case_types"),
+        Flag: ("round_id", "team_service_id", "state", "case_type", "reinforced"),
         CheckerRun: ("flag_id", "put_status", "get_status", "service_status", "checked_at"),
         CheckerJob: ("flag_id", "endpoint_id", "instance_id", "operation", "state", "attempts",
                      "result", "error_code", "created_at", "started_at", "finished_at"),

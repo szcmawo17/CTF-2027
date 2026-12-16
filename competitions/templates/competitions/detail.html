@@ -6,6 +6,7 @@
 <h1>{{ competition.name }}</h1>{% if competition.description %}<p class="intro">{{ competition.description }}</p>{% endif %}
 <div class="actions"><a class="button" href="{% url 'game_scoreboard' competition.id %}">Таблица очков</a>{% if can_view_game %}<a class="button quiet" href="{% url 'game_detail' competition.id %}">Игровой цикл</a>{% endif %}
 {% if organizer %}<a class="button quiet" href="{% url 'organizer_overview' competition.id %}">Обзор организатора</a>{% endif %}</div></header>
+{% include 'competitions/rules.html' %}
 <div class="split"><section class="panel"><div class="section-title"><h2>Команды</h2><span class="count">{{ participation_rows|length }}</span></div>
 <ul class="ledger">{% for row in participation_rows %}<li><h3>{% if row.own_team %}<a href="{% url 'team_detail' row.participation.team_id %}">{{ row.participation.team.name }}</a>{% else %}{{ row.participation.team.name }}{% endif %}</h3>
 <ul class="chips">{% for player in row.participation.players.all %}<li>{{ player.user.username }} · {{ player.get_role_display }}</li>{% empty %}<li>Состав пока не заполнен.</li>{% endfor %}</ul>

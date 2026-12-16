@@ -6,6 +6,11 @@ from django.db import models
 from django.db.models import Q
 
 class Competition(models.Model):
+    PLAY_MODES = [
+        ("classic", "Классический приём флагов"),
+        ("investigation", "Кубок расследований"),
+        ("practice", "Практика защиты без захватов"),
+    ]
     STATUS_CHOICES = [
         ("draft", "Подготовка"),
         ("registration", "Регистрация команд"),
@@ -16,6 +21,8 @@ class Competition(models.Model):
     name = models.CharField(max_length=200)
     description = models.TextField()
     automatic = models.BooleanField(default=False, editable=False)
+    play_mode = models.CharField(max_length=16, choices=PLAY_MODES, default="classic", editable=False)
+    case_types = models.JSONField(default=list, blank=True, editable=False)
     starts_at = models.DateTimeField(null=True, blank=True, editable=False)
     round_count = models.PositiveIntegerField(default=3, editable=False)
     round_seconds = models.PositiveIntegerField(default=300, editable=False)
@@ -31,6 +38,8 @@ class Competition(models.Model):
 
     class Meta:
         constraints = [
+            models.CheckConstraint(condition=Q(play_mode__in=("classic", "practice")) |
+                                   Q(play_mode="investigation", automatic=True), name="competition_play_mode"),
             models.CheckConstraint(condition=Q(round_count__range=(1, 1000), round_seconds__range=(30, 3600)),
                                    name="competition_round_limits"),
             models.CheckConstraint(condition=Q(schedule_state="idle") | Q(automatic=True, status="running",
@@ -364,6 +373,8 @@ class Round(models.Model):
 
 
 class Flag(models.Model):
+    case_type = models.CharField(max_length=32, blank=True, default="", editable=False)
+    reinforced = models.BooleanField(default=False, editable=False)
     round = models.ForeignKey(Round, on_delete=models.PROTECT, related_name="flags")
     team_service = models.ForeignKey(TeamService, on_delete=models.PROTECT, related_name="flags")
     digest = models.CharField(max_length=64, unique=True, editable=False)

@@ -194,7 +194,7 @@ class LiveBrowserScenario:
                 with closing(sqlite3.connect(database.as_uri() + "?mode=ro", uri=True)) as db:
                     self.assertEqual(db.execute(
                         "SELECT max(name) FROM django_migrations WHERE app='competitions'"
-                    ).fetchone()[0], "0022_automatic_competition")
+                    ).fetchone()[0], "0023_investigation_rules")
                     ports = [row[0] for row in db.execute("SELECT host_port FROM competitions_teamservice")]
                 self.assertEqual(len(set(ports)), 4)
                 self.assertTrue(all(is_listening(port) for port in ports))

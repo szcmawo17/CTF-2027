@@ -1,0 +1,19 @@
+{% load competition_rules %}
+<section class="panel">
+  <h2>{{ competition.get_play_mode_display }}</h2>
+  <p>{% if competition.automatic %}Автоматическая серия · {{ competition.round_count }} раундов по {{ competition.round_seconds }} с.
+    {% if competition.starts_at %}Начало не раньше {{ competition.starts_at|date:"d.m.Y H:i T" }}.{% endif %}
+    После финала {% if competition.stop_after_finish %}контейнеры остановятся автоматически{% else %}контейнеры остановит организатор{% endif %}.
+    {% else %}Организатор открывает и закрывает раунды вручную.{% endif %}</p>
+  <p>Сервисы команд · {% for service in competition.services.all %}{{ service.name }}{% if not forloop.last %}, {% endif %}{% empty %}набор ещё не задан{% endfor %}</p>
+  {% if competition.play_mode == "investigation" %}
+    <p>Цели · {% for key in competition.case_types %}{{ key|scenario_title }}{% if not forloop.last %} · {% endif %}{% endfor %}</p>
+    <p>Разрешены только разбор материалов задания и ручная сдача решения. За верный флаг задания команда получает +10 Attack один раз за цель в раунде. После подтверждения защиты капитаном со следующего раунда в задании семь строк вместо пяти.</p>
+    <p>Зачёт подтверждает решение на синтетических данных. Доступ к чужому приложению и его служебным записям закрыт.</p>
+  {% elif competition.play_mode == "practice" %}
+    <p>Только работа со своими приложениями и защита. Приём флагов и начисление Attack отключены.</p>
+  {% else %}
+    <p>За принятый чужой флаг текущего раунда команда получает +10 Attack один раз. Источник значения не проверяется. Mock использует имитацию хранилища. Доступ к чужим приложениям не предоставляется.</p>
+  {% endif %}
+  <p>В конце раунда за каждый установленный, сохранённый и незахваченный флаг начисляется +10 Defense. За работающую пользовательскую функцию независимо от захвата начисляется +1 Availability. Политику своего сервиса включает капитан.</p>
+</section>

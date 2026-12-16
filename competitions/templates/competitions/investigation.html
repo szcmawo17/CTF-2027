@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% load static %}
+{% block title %}{{ case.title }} — {{ competition.name }}{% endblock %}
+{% block content %}
+<a class="back" href="{% url 'game_detail' competition.pk %}">← {{ competition.name }} · вернуться в игру</a>
+<header class="page-head">
+  <p class="kicker">Раунд {{ game_round.number }} · {{ owner }} · {{ service_name }}</p>
+  <h1>{{ case.title }}</h1>
+  <p class="intro">{{ case.objective }}</p>
+  <p>{{ case.instructions }}</p>
+  <p>{% if reinforced %}Защита подтверждена до начала раунда · усиленное задание.{% else %}Обычное задание.{% endif %}
+    До закрытия <strong id="remaining" data-seconds="{{ server_time|date:'U' }}" data-end="{{ game_round.expires_at|date:'U' }}">{{ game_round.expires_at|timeuntil }}</strong>.</p>
+  <p>Для каждой строки найдите один подходящий вариант и возьмите его четырёхзначный код. Соедините коды по порядку через дефис и заключите в <code>CTF{…}</code>. Материалы созданы для вашей команды. Анализируйте только их.</p>
+</header>
+{% if case.runtime == "release_http" %}
+<section class="panel">
+  <h2>Проверка SHA-256</h2>
+  <p>Вставьте содержимое одной строки. Вычисление выполняется в браузере.</p>
+  <label for="payload">Содержимое файла</label> <input id="payload" maxlength="80" autocomplete="off">
+  <button type="button" class="quiet" id="hash">Посчитать</button>
+  <p><output id="digest" for="payload" aria-live="polite"></output></p>
+</section>
+{% endif %}
+<section class="panel">
+  <h2>Материалы раунда</h2>
+  <div class="scroll" tabindex="0" role="region" aria-label="Данные для расследования">
+    <table><thead><tr><th scope="col">№</th><th scope="col">Условие</th><th scope="col">Вариант и код</th></tr></thead>
+      <tbody>{% for row in rows %}
+        <tr><th scope="row">{{ forloop.counter }}</th><td>{{ row.prompt }}</td>
+          <td><ul class="ledger">{% for option, code in row.variants %}<li>{{ option }} · <code>{{ code }}</code></li>{% endfor %}</ul></td>
+        </tr>
+      {% endfor %}</tbody>
+    </table>
+  </div>
+</section>
+<section class="panel">
+  <h2>Сдать решение</h2>
+  <form method="post" class="fields" action="{% url 'game_submit_flag' competition.pk %}">{% csrf_token %}
+    <input type="hidden" name="target" value="{{ target }}">
+    <label for="flag">Флаг задания · {{ rows|length }} кодов в нижнем регистре</label>
+    <input id="flag" name="flag" autocomplete="off" spellcheck="false" maxlength="69" required>
+    <p class="hint">Лимит на всю команду — 30 отправок в минуту. За принятое решение +10 Attack. Доступность проверяется отдельно.</p>
+    <button id="submit-case" type="submit">Отправить флаг</button>
+  </form>
+</section>
+<script defer src="{% static 'competitions/investigation.js' %}"></script>
+{% endblock %}

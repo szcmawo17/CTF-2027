@@ -6,6 +6,7 @@ from django.utils import timezone
 
 from .models import Competition, CompetitionLaunchAttempt, TeamService
 from .mutation import serialized_mutation
+from .investigations import validate_rules
 from .roster_services import round_setup_issue, sync_participation_roster, validate_start_rosters
 
 from .infrastructure import (
@@ -101,11 +102,13 @@ def require_organizer(actor):
 
 def setup_editable(competition):
     return (competition.status in ("draft", "registration") and competition.launch_state == "idle"
+            and (competition.status == "draft" or competition.play_mode == "classic")
             and competition.roster_frozen_at is None)
 
 
 @serialized_mutation
 def save_competition_setup(actor, *, competition_id, name, description, services, automatic=False,
+                           play_mode="classic", case_types=(),
                            starts_at=None, round_count=3, round_seconds=300, stop_after_finish=False):
     require_organizer(actor)
     if competition_id is None:
@@ -117,6 +120,10 @@ def save_competition_setup(actor, *, competition_id, name, description, services
         if not setup_editable(current):
             raise ValidationError("Настройки закрыты после фиксации состава.")
     services = list(services)
+    if current.status != "draft" and play_mode != current.play_mode:
+        raise ValidationError("Режим фиксируется при открытии регистрации.")
+    validate_rules(play_mode, case_types, services, automatic)
+    current.play_mode, current.case_types = play_mode, list(case_types)
     if automatic and any(service.runtime not in service.HTTP_RUNTIMES for service in services):
         raise ValidationError("Для автоматической серии выберите только HTTP-сервисы.")
     if automatic and not (round_count and 1 <= round_count <= 1000 and round_seconds and 30 <= round_seconds <= 3600):
@@ -138,6 +145,7 @@ def open_registration(competition, actor):
     current = Competition.objects.get(pk=competition.pk)
     if current.status != "draft":
         raise ValidationError("Открыть регистрацию можно только из подготовки.")
+    validate_rules(current.play_mode, current.case_types, current.services.all(), current.automatic)
     for participation in current.participations.filter(is_active=True).select_related("team", "competition"):
         sync_participation_roster(participation)
     current.status = "registration"
@@ -159,6 +167,7 @@ def _prepare_start(competition, actor, *, for_rounds=False):
             "Запуск уже выполняется или требует проверки. Откройте диагностику в Admin."
         )
 
+    validate_rules(current.play_mode, current.case_types, current.services.all(), current.automatic)
     if current.automatic and any(s.runtime not in s.HTTP_RUNTIMES for s in current.services.all()):
         raise ValidationError("Автоматический запуск требует HTTP-сервисов.")
     if for_rounds or current.automatic:

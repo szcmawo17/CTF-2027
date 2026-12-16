@@ -1,6 +1,7 @@
 from django import forms
 
 from .models import Competition, Service
+from .investigations import SCENARIOS
 
 
 class ServiceChoices(forms.ModelMultipleChoiceField):
@@ -9,6 +10,12 @@ class ServiceChoices(forms.ModelMultipleChoiceField):
 
 
 class CompetitionSetupForm(forms.ModelForm):
+    play_mode = forms.ChoiceField(label="Правила игры", choices=Competition.PLAY_MODES, required=False,
+        help_text="Кубок принимает решения заданий. Практика исключает захваты. В классике доступна обычная сдача флагов.")
+    case_types = forms.MultipleChoiceField(label="Доступные цели Кубка", required=False,
+        choices=[(key, case.title) for key, case in SCENARIOS.items()], widget=forms.CheckboxSelectMultiple,
+        help_text="Только для Кубка. Выберите также соответствующие сервисы и автоматическую серию. "
+                  "Правила Кубка и практики фиксируются при открытии регистрации.")
     automatic = forms.BooleanField(required=False, label="Автоматическая серия HTTP-раундов")
     starts_at = forms.DateTimeField(required=False, label="Первый раунд не раньше (UTC)",
         widget=forms.DateTimeInput(format="%Y-%m-%dT%H:%M", attrs={"type": "datetime-local"}),
@@ -19,8 +26,13 @@ class CompetitionSetupForm(forms.ModelForm):
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
-        for field in ("automatic", "starts_at", "round_count", "round_seconds", "stop_after_finish"):
+        for field in ("play_mode", "case_types", "automatic", "starts_at", "round_count", "round_seconds", "stop_after_finish"):
             self.initial[field] = getattr(self.instance, field)
+        if self.instance.status != "draft":
+            self.fields["play_mode"].disabled = True
+
+    def clean_play_mode(self):
+        return self.cleaned_data["play_mode"] or "classic"
 
     def clean(self):
         data = super().clean()

@@ -108,7 +108,7 @@ class RecoveryTests(LocalInstallationCase):
                 recovered.commit()
             self.assertIn(b"Unknown migrations", self.invoke("backup", home=self.target,
                           archive=self.root.parent / "future.ctfbak", ok=False))
-            db.execute("DELETE FROM django_migrations WHERE app='competitions' AND name LIKE '0022%'")
+            db.execute("DELETE FROM django_migrations WHERE app='competitions' AND name LIKE '0023%'")
             db.commit()
             invalid = self.root.parent / "old.ctfbak"
             self.assertIn(b"Pending migrations", self.invoke("backup", archive=invalid, ok=False))

@@ -11,6 +11,7 @@ from django.utils import timezone
 from django.views.decorators.debug import sensitive_variables
 
 from .checkers import MockChecker, checked_call, flag_digest
+from .investigations import round_cases, targets, verify_case
 from .models import (
     Capture, CheckerRun, Competition, Flag, PlayerParticipation, Round,
     ScoreEvent, SubmissionWindow, TeamService,
@@ -50,6 +51,8 @@ def open_round(competition, actor, *, number, duration=300, backend="mock", sche
         raise ValidationError("Открытием раундов управляет расписание.")
     if backend not in ("mock", "http"):
         raise ValidationError("Неизвестный checker backend.")
+    if current.play_mode == "investigation" and backend != "http":
+        raise ValidationError("Кубок расследований требует HTTP-проверок.")
     if not current.roster_frozen_at:
         raise ValidationError("Для игры нужен подтверждённый зафиксированный состав.")
     if type(number) is not int or type(duration) is not int or not 30 <= duration <= 3600:
@@ -67,7 +70,7 @@ def open_round(competition, actor, *, number, duration=300, backend="mock", sche
         if (not players or sum(p.role == "captain" for p in players) != 1
                 or any(p.competition_id != current.pk for p in players)):
             raise ValidationError("Зафиксированный состав команд неполон или противоречив.")
-    services = list(TeamService.objects.filter(participation__in=participations))
+    services = list(TeamService.objects.filter(participation__in=participations).select_related("service"))
     expected = {(p.pk, s) for p in participations for s in service_ids}
     if not expected or {(s.participation_id, s.service_id) for s in services} != expected:
         raise ValidationError("Набор сервисов команд не соответствует соревнованию.")
@@ -78,10 +81,13 @@ def open_round(competition, actor, *, number, duration=300, backend="mock", sche
     )
     # Only the bounded DB simulator is allowed inside this short transaction.
     # External checkers must use a future worker protocol, never this call site.
+    cases, defended = round_cases(current, now)
     checker = MockChecker()
     for service in services:
         value = "CTF{" + secrets.token_hex(32) + "}"
-        flag = Flag.objects.create(round=game_round, team_service=service, digest=flag_digest(value), state="issued")
+        case_type = cases.get(service.service.runtime, "")
+        flag = Flag.objects.create(round=game_round, team_service=service, digest=flag_digest(value), state="issued",
+                                   case_type=case_type, reinforced=bool(case_type and service.pk in defended))
         if backend == "http":
             from .checker_jobs import queue_install
             queue_install(flag, value)
@@ -143,7 +149,7 @@ class SubmissionResult:
 
 @sensitive_variables()
 @serialized_mutation
-def submit_flag(competition, actor, value):
+def submit_flag(competition, actor, value, *, target=None):
     current = Competition.objects.get(pk=competition.pk)
     player = player_for(current, actor)
     require_running(current)
@@ -158,13 +164,21 @@ def submit_flag(competition, actor, value):
     window.count += 1
     window.save(update_fields=["count", "started_at"])
     # Return ordinary rejection so malformed attempts also commit the limiter.
-    if not isinstance(value, str) or not re.fullmatch(r"CTF\{[0-9a-f]{64}\}", value):
+    if current.play_mode == "investigation":
+        if not isinstance(target, str) or not re.fullmatch(r"[1-9][0-9]{0,17}", target):
+            return SubmissionResult(False, REJECTED)
+        job = targets(current, player, now).filter(flag_id=int(target)).first()
+        if not job or not verify_case(job, player, value):
+            return SubmissionResult(False, REJECTED)
+        flag = job.flag
+    elif current.play_mode == "classic" and not target and isinstance(value, str) and re.fullmatch(r"CTF\{[0-9a-f]{64}\}", value):
+        flag = Flag.objects.filter(
+            digest=flag_digest(value), state="installed", checker_run__put_status="OK", case_type="",
+            round__competition=current, round__state="open", round__expires_at__gt=now,
+            round__started_at__lte=now, team_service__participation__is_active=True,
+        ).select_related("team_service").first()
+    else:
         return SubmissionResult(False, REJECTED)
-    flag = Flag.objects.filter(
-        digest=flag_digest(value), state="installed", checker_run__put_status="OK",
-        round__competition=current, round__state="open", round__expires_at__gt=now,
-        round__started_at__lte=now, team_service__participation__is_active=True,
-    ).select_related("team_service").first()
     if (flag is None or flag.team_service.participation_id == player.participation_id
             or flag.captures.filter(attacker=player.participation).exists()):
         return SubmissionResult(False, REJECTED)

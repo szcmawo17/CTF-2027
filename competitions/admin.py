@@ -100,7 +100,8 @@ class CompetitionAdmin(SerializedAdmin):
 
     def get_readonly_fields(self, request, obj=None):
         fields = ("status", "launch_state", "roster_frozen_at", "roster_verified", "current_launch_attempt")
-        if obj and (obj.roster_frozen_at or obj.status in ("running", "finished")):
+        if obj and (obj.roster_frozen_at or obj.status in ("running", "finished")
+                    or (obj.status == "registration" and obj.play_mode != "classic")):
             fields += ("services",)
         return fields
 
@@ -223,8 +224,11 @@ class ServiceAdmin(SerializedAdmin):
         return obj.total_instances
 
     def get_readonly_fields(self, request, obj=None):
-        # Runtime changes cannot silently repurpose existing deployed services.
-        return ("runtime",) if obj and obj.team_services.exists() else ()
+        # A published task already relies on this runtime before deployment.
+        if obj and (obj.team_services.exists() or obj.competitions.filter(
+                status="registration", play_mode__in=("investigation", "practice")).exists()):
+            return ("runtime",)
+        return ()
 
 
 class MembershipAdminForm(forms.ModelForm):

@@ -16,14 +16,15 @@ from dotenv import load_dotenv
 
 # Build paths inside the project like this: BASE_DIR / 'subdir'.
 BASE_DIR = Path(__file__).resolve().parent.parent
-if os.environ.get("DJANGO_SETTINGS_MODULE") not in ("config.demo_settings", "config.local_settings"):
+INSTALLATION_PROFILES = ("config.local_settings", "config.private_settings")
+if os.environ.get("DJANGO_SETTINGS_MODULE") not in ("config.demo_settings", *INSTALLATION_PROFILES):
     load_dotenv(BASE_DIR / ".env")
 
 # Quick-start development settings - unsuitable for production
 # See https://docs.djangoproject.com/en/6.1/howto/deployment/checklist/
 
 # SECURITY WARNING: keep the secret key used in production secret!
-if os.environ.get("DJANGO_SETTINGS_MODULE") == "config.local_settings":
+if os.environ.get("DJANGO_SETTINGS_MODULE") in INSTALLATION_PROFILES:
     from .local_storage import load_keys
     SECRET_KEY = load_keys()
 else:

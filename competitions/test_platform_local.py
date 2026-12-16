@@ -67,7 +67,7 @@ assert stop.wait(10)
         with closing(sqlite3.connect(self.root / "platform.sqlite3")) as db:
             self.assertEqual(db.execute("SELECT runtime FROM competitions_service ORDER BY runtime").fetchall(),
                              [("catalog_http",), ("release_http",), ("training_http",)])
-            db.execute("DELETE FROM django_migrations WHERE app='competitions' AND name LIKE '0022%'")
+            db.execute("DELETE FROM django_migrations WHERE app='competitions' AND name LIKE '0023%'")
             db.commit()
         self.assertIn(b"Pending migrations", self.cli("start", ok=False))
         keys[1].rename(self.root / "unavailable")

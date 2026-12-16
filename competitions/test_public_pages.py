@@ -45,8 +45,10 @@ class PublicPageTests(GameFixtures, TestCase):
         with self.assertNumQueries(2):
             page = self.client.get(reverse("competition_list"))
         self.assertContains(page, "Второй тур")
-        with self.assertNumQueries(3):
+        # Competition, participations, players and the published service list.
+        with self.assertNumQueries(4):
             page = self.client.get(reverse("competition_detail", args=[self.competition.pk]))
+        self.assertContains(page, self.service.name)
         self.assertContains(page, member.username)
         self.assertContains(page, self.bob.username)
 

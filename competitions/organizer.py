@@ -9,6 +9,7 @@ from django.utils import timezone
 
 from .checker_jobs import MAX_ATTEMPTS
 from .checker_metrics import queue_metrics
+from .investigations import SCENARIOS
 from .models import CheckerJob, CheckerRun, ScoreEvent, TeamService
 from .roster_services import round_setup_issue
 from .services import setup_editable
@@ -56,11 +57,16 @@ def recent_events(competition, limit=20):
         if game_round.finished_at:
             events.append(TimelineEvent(game_round.finished_at, "Раунд", f"Завершён раунд {game_round.number}", competition.name))
     scores = ScoreEvent.objects.filter(participation__competition=competition).select_related(
-        "participation__team",
+        "participation__team", "flag__round", "flag__team_service__participation__team",
     ).order_by("-created_at", "-pk")
     for event in scores[:limit]:
-        events.append(TimelineEvent(event.created_at, "Очки", f"{event.get_kind_display()} +{event.points}",
-                                    event.participation.team.name))
+        subject = event.participation.team.name
+        if event.kind == "attack" and event.flag.case_type:
+            case = SCENARIOS.get(event.flag.case_type)
+            title = case.title if case else event.flag.case_type
+            owner = event.flag.team_service.participation.team.name
+            subject += f" → {owner} · {title} · раунд {event.flag.round.number}"
+        events.append(TimelineEvent(event.created_at, "Очки", f"{event.get_kind_display()} +{event.points}", subject))
     # Each job contributes its latest recorded state. Intermediate transitions
     # aren't separate records, so the timeline doesn't reconstruct them.
     jobs = CheckerJob.objects.filter(flag__round__competition=competition).annotate(
