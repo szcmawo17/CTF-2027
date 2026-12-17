@@ -189,6 +189,7 @@ class ArenaGatewayTests(HTTPFixtures, TransactionTestCase):
         response = self.client.get(self.url)
         self.assertContains(response, self.url + "shared/")
         self.assertIn("no-store", response.headers["Cache-Control"])
+        self.assertEqual(response.headers["Referrer-Policy"], "no-referrer")
         call.return_value = PublicReply(200, "text/html", b'<main><a href="/checker/get">No</a></main>')
         self.assertEqual(self.client.get(self.url).status_code, 502)
         CheckerEndpoint.objects.filter(team_service=self.item).update(port=60000)

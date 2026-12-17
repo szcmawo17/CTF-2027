@@ -125,7 +125,10 @@ def render_reply(request, competition, service, path, reply, *, target=None):
     else:
         raise ValueError
     response["Content-Security-Policy"] = "default-src 'none'; style-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
-    response["Referrer-Policy"] = "no-referrer"
+    # no-referrer makes browsers send Origin: null on form POSTs. Django
+    # needs the original site for CSRF checks on the team's own forms.
+    team_page = target is None and reply.content_type == "text/html"
+    response["Referrer-Policy"] = "same-origin" if team_page else "no-referrer"
     return response
 
 

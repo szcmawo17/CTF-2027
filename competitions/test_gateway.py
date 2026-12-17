@@ -1,3 +1,4 @@
+import re
 from unittest.mock import patch
 
 from django.test import Client, TransactionTestCase, override_settings
@@ -60,10 +61,16 @@ class TeamGatewayTests(HTTPFixtures, TransactionTestCase):
         self.assertNotContains(page, "onclick")
         self.assertIn("no-store", page.headers["Cache-Control"])
         self.assertIn("default-src 'none'", page.headers["Content-Security-Policy"])
-        self.assertEqual(self.client.post(self.url + "memos/save", {"body": "sample"}).status_code, 403)
-        from django.conf import settings
-        response = self.client.post(self.url + "memos/save", {"body": "sample",
-            "csrfmiddlewaretoken": self.client.cookies[settings.CSRF_COOKIE_NAME].value}, HTTP_AUTHORIZATION="browser")
+        self.assertEqual(page.headers["Referrer-Policy"], "same-origin")
+        url = self.url + "memos/save"
+        origin = "http://testserver"
+        self.assertEqual(self.client.post(url, {"body": "sample"}, HTTP_ORIGIN=origin).status_code, 403)
+        token = re.search(r'name="csrfmiddlewaretoken" value="([^"]+)"', page.content.decode()).group(1)
+        fields = {"body": "sample", "csrfmiddlewaretoken": token}
+        for invalid in ("null", "https://other.invalid"):
+            self.assertEqual(self.client.post(url, fields, HTTP_ORIGIN=invalid).status_code, 403)
+        call.assert_called_once()
+        response = self.client.post(url, fields, HTTP_ORIGIN=origin, HTTP_AUTHORIZATION="browser")
         self.assertEqual(response.status_code, 200)
         payload = call.call_args.args[1]
         self.assertEqual(payload["values"], [("body", "sample")])
